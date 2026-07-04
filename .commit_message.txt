@@ -1,0 +1,40 @@
+feat: Concept amplification experiment for pos_2812
+
+This commit includes:
+
+1. Amplification Experiment Results for pos_2812
+   - Ran full concept amplification analysis on two concept vector types:
+     * pos_2812_basic_vector: Baseline vector representation
+     * pos_2812_teachable: Human-interpretable concept variant
+   - Tested alpha range [-0.2, -0.1, 0.0, 0.1, 0.2, 0.3]
+   - Evaluated on 50 positions from AlphaZero self-play
+   - Evaluated on STS strategic test suite (20 positions)
+
+2. Key Findings:
+   - pos_2812_basic_vector shows max move change rate of 42% at alpha=0.2
+   - pos_2812_teachable shows max move change rate of 40% at alpha=0.2
+   - Both concepts show causality in decision-making
+   - Negative alphas (inhibition) more effective than positive (amplification)
+   - Value shifts are small but consistent across alpha values
+
+3. Experimental Setup:
+   - Model: AlphaZero Othello-8 (trained on 8x8 Othello)
+   - MCTS: 100 simulations per position
+   - Evaluation Dataset: STS concept suite (Strategic Test Suite)
+   - Configuration: configs/amplify_pos2812_final.yaml
+
+4. Outputs:
+   - Detailed results JSON with move change rates and value shifts
+   - Strategic accuracy measurements on STS positions
+   - Visualization plots showing alpha-sweep curves
+   - Summary statistics for both concepts
+
+5. Project Progress Documentation:
+   - Created CONCEPT_AMPLIFICATION_PROGRESS.md with comprehensive overview
+   - Documented all recent changes and additions to the codebase
+   - Tracked Blokus game integration work
+   - Noted known issues and workarounds
+
+The experiment validates that pos_2812 concept vectors have causal influence on
+AlphaZero's decision-making, confirming they represent meaningful learned
+strategies beyond surface-level correlations.

@@ -1,5 +1,10 @@
 import os
 import argparse
+import matplotlib
+
+# Force non-interactive backend to avoid macOS GUI issues in headless runs.
+matplotlib.use("Agg")
+
 import matplotlib.pyplot as plt
 import numpy as np
 import json

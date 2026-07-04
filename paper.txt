@@ -1,0 +1,2157 @@
+arXiv:2310.16410v1 [cs.AI] 25 Oct 2023
+Bridging the Human–AI Knowledge Gap:
+Concept Discovery and Transfer in AlphaZero
+Lisa Schut1,*, Nenad Tomaˇsev2, Tom McGrath2
+,
+Demis Hassabis2, Ulrich Paquet2, and Been Kim2
+1OATML, Dept. of Computer Science, University of Oxford
+2Google DeepMind
+*Work done at Google DeepMind
+October 26, 2023
+Abstract
+Artificial Intelligence (AI) systems have made remarkable progress, attaining super-human
+performance across various domains. This presents us with an opportunity to further human
+knowledge and improve human expert performance by leveraging the hidden knowledge encoded
+within these highly performant AI systems. Yet, this knowledge is often hard to extract, and
+may be hard to understand or learn from. Here, we show that this is possible by proposing
+a new method that allows us to extract new chess concepts in AlphaZero, an AI system that
+mastered the game of chess via self-play without human supervision. Our analysis indicates
+that AlphaZero may encode knowledge that extends beyond the existing human knowledge, but
+knowledge that is ultimately not beyond human grasp, and can be successfully learned from. In a
+human study, we show that these concepts are learnable by top human experts, as four top chess
+grandmasters show improvements in solving the presented concept prototype positions. This
+marks an important first milestone in advancing the frontier of human knowledge by leveraging
+AI; a development that could bear profound implications and help us shape how we interact
+with AI systems across many AI applications.
+1 Introduction
+Artificial Intelligence (AI) systems are typically treated as problem-solving machines; they can carry
+out the jobs humans are already capable of but more efficiently or with less effort, which brings clear
+benefits in several domains. In this paper, we pursue a different goal: treat AI systems as learning
+machines and demand from them to teach us the fundamental principles behind their decisions
+to extend upon and complement our knowledge. We can imagine many benefits of learning from
+machines. For example, while a system capable of producing a more accurate cancer diagnosis
+or effective personalised treatment than human experts is useful, transferring the rationale behind
+their decisions to human doctors could not only bring advances in medicine but also leverage human
+doctors’ strength and generalisation ability to enable new breakthroughs. There is a tremendous
+untapped opportunity across various domains where the capabilities of AI systems are reaching or
+exceeding those of human experts (super-human AI systems). This work is one of the very first steps
+towards the development of tools and methods that allow us to uncover hidden knowledge in highly
+1
+Concept Discovery and Transfer in AlphaZero
+capable AI systems, and empower human experts by helping them further improve their skills and
+understanding.
+The super-human ability of AI systems may arise in a few different ways: pure computational
+power of machines, a new way of reasoning over existing knowledge, or super-human knowledge we
+do not yet possess. This work focuses on the last two cases. For simplicity, we refer to both as
+super-human knowledge from now on.
+What does this mean from a research standpoint? The human representational space (H)
+has some overlap with the machine representational space (M) (see Figure 1 (Kim, 2022)). A
+representational space forms the basis of and gives rise to knowledge and abilities, which we are
+ultimately interested in. Thus, we use representational space and knowledge interchangeably –
+roughly speaking, H to represent what humans know and M to represent what a machine knows.
+There are things that both AI and humans know (M∩H), things that only humans know (H−M),
+Figure 1: Learning from machine-unique knowledge.
+and things only machines know (M−H). Most existing research efforts only focus on (M∩H), e.g.,
+interpretability has tried to shoehorn M into (M ∩H), with limited success (Adebayo et al., 2018;
+Nie et al., 2018; Bilodeau et al., 2022). We believe that the knowledge gap represented by (M−H)
+holds the crucial key to empowering humans by identifying new concepts and new connections
+between existing concepts within highly performant AI systems. We already have evidence of cases
+when certain AI generations captivated the human imagination with ideas that were initially hard
+to grasp. One prominent example in the history of AI is the move 37 that AlphaGo made in a
+match with Lee Sedol. This move came as a complete surprise to the commentators and the player,
+and is still discussed to this day as an example of machine-unique knowledge. The vision to pursue
+super-human knowledge is ultimately for human-centered AI, and a world where human agency and
+capability do not come second. However, the question is–is this even possible?
+This work is the first step towards discovering super-human knowledge and new connections of
+existing knowledge in (M−H). We focus on a domain that has inspired AI practitioners for decades,
+and captivated human imagination for centuries: the game of chess. Chess is an excellent playground
+to validate the existence and usefulness of set (M−H) for many reasons: chess knowledge has been
+developed over a long period of time, and the ground truth is much easier to validate compared to
+the frontiers of other fields, such as science or medicine. We also have a quantitative measure of the
+quality of play, both for human experts as well as machines, known as the Elo rating (Wikipedia
+contributors, 2023a).
+2
+Concept Discovery and Transfer in AlphaZero
+Chess engines have performed at a super-human level for a long time, ever since DeepBlue’s
+match against Garry Kasparov. While early engines were based on human knowledge, the advent
+of AlphaZero (Silver et al., 2017) (AZ) showed a self-taught deep learning model achieve a super-
+human capability in chess without any human knowledge. However, as humans, we have not yet
+been able to tap into their knowledge fully. Through analysis of AZ’s games, humans manually
+distilled patterns, such as its proclivity for playing on the flanks with moves like a4 or h4 (Sadler
+and Regan, 2019). However, this still analyses M through the lens of H, a bias that limits what we
+can find from M ∩H.
+In this work, we aim to take the first step to change that by facilitating learning from the
+super-human knowledge in the (M−H) set of AZ. We hypothesise that (M−H) exists, and can
+be taught to humans.
+We validate our hypothesis by showing that we can teach new chess concepts to four top human
+grandmasters, the best chess players in the world. Also, due to their undeniable strength, and
+talent, (M−H) may fall into their ‘proximal zone of development’ in Vygotsky’s education theory:
+“the space between what a learner can do without assistance and what a learner can do with adult
+guidance or in collaboration with more capable peers”. While communicating (M−H) may require
+new language (Kim, 2022), we bypass this need in this work by leveraging chess champions’ ability
+to connect the dots and generalise from patterns that arise in chess positions.
+We find evidence that suggests (M−H) exists through analysing the dimension of the span of
+the latent representations of AZ’s and human’s games (§4.2.2). Next, we develop a new framework
+to search for concepts in (M−H), i.e., unearth AZ’s super-human knowledge. In our framework,
+we:
+• develop a new method for finding unsupervised concepts in the latent space. By using
+the full AZ machinery, both the policy value network and MCTS tree, our method discovers
+dynamic concepts that motivate a sequence of actions in chess. We show that our method can
+find vector representations of concepts in a data-efficient manner (§4.1).
+• ensure concepts are novel. Through spectral analysis, our framework only select concepts that
+contain information unique to the vector space of AZ’s games compared to that of human
+games.1
+• ensure that concepts are teachable. We develop a new metric that evaluates whether concepts
+are teachable to another AI agent with no prior knowledge of the concept (§4.2.1). Through
+this metric, we select concepts based on their informativeness (i.e., useful for the AI agent in
+a downstream task).
+• provide insight into the meaning of the new concepts via graph analysis to reveal new concepts’
+relations to human-labelled concepts.
+After finding these concepts in (M−H), we analyse whether we can expand the human represen-
+tational space (H) to include these new concepts (§6). We collaborate with four world top chess
+grandmasters and former World Champions to test whether they could learn and apply the concepts,
+by learning from prototypical examples. Figure 2 shows an example of a concept prototype. Here,
+1This difference is not due to variance, as the human games have a larger span in input space.
+3
+Concept Discovery and Transfer in AlphaZero
+most chess players would continue to play on the kingside with Rxh5. However, AZ finds the only
+plan to maintain an advantage: Qc1 with the idea of re-manoeuvring the pieces to the queenside.
+Figure 2: Example of a concept prototype. Most chess players would opt for Rxh5, however, AZ
+plays Qc1, with the idea of regrouping the pieces to the queenside. Further details can be found in
+§8.1.
+Part of AZ’s MCTS calculations: 37.Qc1 Kg7 (37...Rb5 38.a4 Rb4 39.Ka2; 37...Qe5
+38.Qc4 Be6 39.Nxe6+ fxe6 40.Qxc6) 38.Re1 Qe5 39.Rc2 Rb4 40.Ba4 Qd6 41.a3 Rd4 42.e5
+Qd5 43.Bxc6 Qxc6 44.Nb3 White is better
+The results of our study show an improvement in the grandmasters’ ability to find concept-
+based moves aligned with AZ’s choices, as compared to their performance prior to observing AZ’s
+moves. Further, their qualitative feedback indicated an understanding and appreciation of AZ’s
+plans. The discovered concepts often combine and apply chess concepts in a way that deviates
+from the traditional human principles of chess. We conjecture that the differences in humans’ and
+AZ’s play may stem from their differences in how position-concept relationships are built. While
+humans develop prior biases over which concepts may be relevant in given chess positions, AZ has
+developed its own unconstrained understanding of concepts and chess positions, enabling flexibility
+and creativity in its strategies.
+Our paper is structured as follows. First, we summarise related work in §2. Next, we discuss
+the definition of concepts and how we operationalise it in §3. We introduce our method for finding
+concepts in §4.1 and filtering them in §4.2 to ensure concepts are informative, teachable, and novel.
+We demonstrate the efficacy and performance of our method on supervised concepts in §5. Finally,
+in §6, we lay out the human experiment protocols and results and show how our framework can
+enable bridging the (M−H) gap. We conclude the paper in §7 by summarising our main findings,
+and discussing limitations and future work.
+4
+Concept Discovery and Transfer in AlphaZero
+2 Related work
+Here, we review relevant prior work on concept discovery, interpretability of reinforcement learning
+systems, and the intersection of AI and chess.
+2.1 Concept-based explanations
+In contrast to traditional feature or data-centric interpretability methods (Ribeiro et al., 2016;
+Lundberg and Lee, 2017; Sundararajan et al., 2017; Koh and Liang, 2017), concept-based methods
+use high-level abstraction, concepts, with the goal of providing model explanations to inform human
+practitioners (Bau et al., 2017; Kim et al., 2018; Alvarez-Melis and Jaakkola, 2018; Koh et al., 2020;
+Bai et al., 2022; Achtibat et al., 2022; Crabb´e and van der Schaar, 2022). These types of explanations
+are shown to be useful in scientific and biomedical domains (Graziani et al., 2018; Sprague et al.,
+2019; Clough et al., 2019; Bouchacourt and Denoyer, 2019; Yeche et al., 2019; Sreedharan et al.,
+2020a; Schwalbe and Schels, 2020; Mincu et al., 2021; Jia et al., 2022), where experts’ concepts are
+highly relevant in decision making rather than individual low-level features.
+More in line with the work presented in this paper, concept-based explanation methods have
+been studied in board game playing agents, including in Hex (Forde et al., 2022) and Go (Tomlin
+et al., 2022). Establishing a causal link between concepts and predictions is non-trivial and a topic
+of ongoing research (Goyal et al., 2019; Bahadori and Heckerman, 2020; Wu et al., 2023).
+Shortcomings of supervised concept-based methods have been studied. When leveraging a set
+of exemplars of a concept (a probe dataset), Ramaswamy et al. (2023) showed that different probe
+datasets can lead to inconsistent conclusions. Further, they showed that the number of concepts
+in probe datasets exceeds those used by humans. The linearity assumption has limitations (Chen
+et al., 2020; Soni et al., 2020), and the faithful alignment between the vector and humans’ mental
+models of the concept was challenged in Mahinpei et al. (2021).
+Going beyond supervised concepts and probe datasets has also been investigated (Yeh et al.,
+2020; Ghorbani et al., 2019; Ghandeharioun et al., 2021) to discover concepts that a model represents
+without being limited to human labelled concepts. The concept is expressed using examples of
+training data (Yeh et al., 2020; Ghorbani et al., 2019) or by generating new data (Ghandeharioun
+et al., 2021). This work falls under methods to discover concepts but with a different goal of
+discovering and teaching humans new concepts rather than finding existing human concepts.
+2.2 Generating explanations in Reinforcement Learning
+Generating explanations in Reinforcement Learning (RL) methods (Alharin et al., 2020; Heuillet
+et al., 2020; Glanois et al., 2021; Krajna et al., 2022; Vouros, 2022; Milani et al., 2022; Dazeley
+et al., 2023; Omidshafiei et al., 2022; Das et al., 2023) is of particular interest, as these methods are
+increasingly deployed in real-world applications, and the explanation requirements differ compared
+to the more traditional supervised learning setting. This is due to the temporal dependency between
+states, actions, and subsequent states, where an agent’s historical, current, and future state-action
+sequences may relate to some long-term goal (Dazeley et al., 2023). Explainability methods in RL
+can help identify issues with agents related to over-fitting the training data, poor out-of-distribution
+performance (Annasamy and Sycara, 2019) and inter-agent dynamics (Omidshafiei et al., 2022).
+Several efforts focused on designing more interpretable model architectures and training proce-
+5
+Concept Discovery and Transfer in AlphaZero
+dures in representation learning (Raffin et al., 2019, 2018; Lesort et al., 2019; Traor´e et al., 2019;
+Doncieux et al., 2020, 2018) and symbolic and relational methods (Sreedharan et al., 2020b; Garnelo
+et al., 2016; d’Avila Garcez et al., 2018; Zambaldi et al., 2018; Hazra and De Raedt, 2023), which
+may involve intermediate perceptual processing steps, like object recognition (Goel et al., 2018; Li
+et al., 2018). Different RL methods (value-based, policy-based, model-based, fully or partially ob-
+servable states) (Alharin et al., 2020) may lend themselves to different explainability approaches or
+variations thereof. Likewise, the explanations themselves may vary in scope, e.g., local explanations
+of individual agent actions or value assessments, or the overall high-level explanations of the agent
+policy (Zrihem et al., 2016; Sreedharan et al., 2020b; Topin et al., 2021). The importance of treating
+explanations as a reward to ensure consistency is explored in Yang et al. (2023).
+For trained RL systems, there is a pressing need for post-hoc RL interpretability methods.
+Input saliency maps (Wang et al., 2016; Selvaraju et al., 2019; Greydanus et al., 2018; Mundhenk
+et al., 2020) and tree-based models (Bastani et al., 2018; Roth et al., 2019; Coppens et al., 2019;
+Liu et al., 2019; Vasic et al., 2019; Madumal et al., 2020) have been a common approach. Saliency-
+based RL explainability approaches are not without issues, as they may suffer from unfalsifiability
+and be subject to cognitive bias (Atrey et al., 2019) as well as provably wrong results (Bilodeau
+et al., 2022). Visualizing the agent memory over trajectories (Jaunet et al., 2020) or extracting
+finite-state models (Koul et al., 2018) are explored to improve understanding of agents’ behavior,
+as well as leveraging Markov decision processes (Finkelstein et al., 2022; Zahavy et al., 2016) to
+generate explanations or detect sub-goals or emerging structures (Rupprecht et al., 2019). As RL
+methods may sometimes learn spurious correlations, interpretability methods were used to help
+identify and resolve the causal confusion (Gajcin and Dusparic, 2022) and further our understanding
+using counterfactuals (Deshmukh et al., 2023; Olson et al., 2019).
+2.3 Chess and Artificial Intelligence
+Chess has been a test bed for AI ideas for decades. Early engines were based on human knowledge,
+and their super-human strength came from their computational capacity, which allowed them to
+consider a number of variations orders of magnitude above the abilities of human chess players. The
+introduction of neural network and RL-based approaches aimed to revitalise the field, which led to
+a surge of improvements in computer chess engines. These advances were in part inspired by the
+prominent results of AZ in chess and its variants (Silver et al., 2018; Tomaˇsev et al., 2020; Tomaˇsev
+et al., 2022; Zahavy et al., 2023), and Lc0 (LCZero Development Community, 2018), an open-source
+re-implementation of the original model, is still competing at the highest level of computer chess.
+As interactions with chess engines play a key role in chess players’ preparation and training,
+interpretability helps chess players understand the underlying positional and tactical motifs. To this
+end, prior work has looked at piece saliency (Gupta et al., 2020), tree-based explanations (Kerner,
+1995) and natural language (Jhamtani et al., 2018). At the intersection of chess and language,
+ChessGPT has recently been proposed (Feng et al., 2023) to bridge the modality of policy and
+language. DecodeChess is a software project aimed at deriving explanations from engine search
+trees (DecodeChess, 2017).
+Recently, AZ has was shown to encode human-like concepts in its network (McGrath et al.,
+2022), and concept probing techniques have also been explored with the network-based Stockfish
+chess engine (P´alsson and Bj¨ornsson, 2023). This prior investigation of concepts in AZ did not con-
+sider search and move sequences, and was largely restricted to identifying pre-existing human con-
+cepts. Preliminary questions have been raised regarding whether human players have been adopting
+6
+Concept Discovery and Transfer in AlphaZero
+AZ’s ideas (Gonz´alez-D´ıaz and Palacios-Huerta, 2022), as some prominent motifs had been analysed
+in detail in Game Changer (Sadler and Regan, 2019). Recently, it was also shown that AZ may
+be susceptible to adversarial perturbations (Lan et al., 2022), underscoring the need for a better
+understanding of the learned representations.
+3 What are concepts?
+There are several possible definitions of a concept – varying from a human-understandable high-level
+feature to an abstract idea. In this work, we define concepts as a unit of knowledge. There are two
+key properties we focus on. The first is that a concept contains knowledge: information that is
+useful; in the context of machine learning, we take this to mean that it can be used to solve a task.
+For example, consider the concept of a beak. We can teach an algorithm or person (transfer of the
+knowledge) what a beak is. If the person grasps the beak concept, they can use it to identify birds.
+Second, a unit implies minimality; it is concise and irrelevant information has been removed.
+There are many ways to operationalise this definition and properties, and we choose one of
+them: showing a concept can be transferred to another agent to help them solve a task (e.g., follow
+the strategy represented in a concept). Being able to do so implies that the concept is self-contained
+and useful for the task.
+How do we represent concepts? We leverage rich literature that assumes concepts are linearly
+encoded in the latent space of a neural network (McGrath et al., 2022; Kim et al., 2018; Gurnee
+et al., 2023; Conneau et al., 2018; Tenney et al., 2019; Nanda, 2023). The latent space refers to the
+space spanned by post-activation features of a neural network. Although our assumption of linearity
+is a strong assumption, it has a surprising amount of empirical support: linear probing and related
+techniques have successfully extracted a wide range of complex concepts from neural networks across
+multiple domains (McGrath et al., 2022; Kim et al., 2018; Gurnee et al., 2023; Conneau et al., 2018;
+Tenney et al., 2019; Nanda, 2023). Although we may miss concepts with nonlinear representations,
+we nevertheless show that we can find useful concepts for our goal using purely linear representations.
+What types of concepts do we aim to discover in the RL setting? We aim to discover concepts
+that give rise to a plan, where a plan is a deliberate sequence of actions optimizing for one or more
+relevant concepts. We take deliberate to mean that there is an underlying reason. More specifically,
+we assume a plan is motivated by one or more concepts. Although the terminal goal of a plan the
+same across states – maximizing the outcome (win or draw) – plans in a specific state will have more
+context-specific instrumental goals along the way, for instance, capturing a particular piece in an
+advantageous position, or maximising one’s board control. We assume that plans in similar contexts
+will share similar instrumental goals, and thus give rise to similar concepts.
+4 Discovering concepts
+Our method can be summarised into (1) excavating vectors that represent concepts in AZ using
+convex optimisation, (2) filtering the concepts based on teachability (whether it is transferable to
+another AI agent) and novelty (whether it contains some information that is not present in human
+games). The resulting set of concept vectors is then used to generate chess puzzles (chess positions
+and solutions), which are presented to human experts (top chess grandmasters) for final validation.
+7
+Concept Discovery and Transfer in AlphaZero
+4.1 Excavating concept vectors
+To find concepts, we develop a new method since (1) the model input is a mix of binary and real-
+valued inputs (e.g., saliency maps typically take as input continuous values and are generally not
+suitable for binary values) and (2) we want to develop an interpretability tool to analyse both parts
+of AZ machinery – the policy-value network and MCTS. Leveraging both the network and MCTS
+is crucial, since each component plays a different yet important role in deciding the move (see §8.3
+for more detail). We formulate concept discovery as a convex optimisation problem. Using a convex
+optimisation framework is not new; many existing methods for finding concept vectors, such as
+non-negative matrix formulation, can often approximated as a convex optimisation problem (Ding
+et al., 2008).
+For each concept vector we want to find, we formulate a separate convex optimisation prob-
+lem. As mentioned in §3, we define a concept as a unit of knowledge. Minimality is achieved by
+encouraging sparsity (Tibshirani, 1996) through the L1 norm
+min ∥vc,l∥1
+such that concept constraints hold, (1)
+where vc,l ∈Rdl is a vector that lives in latent space of layer l to represent concept c, and dl is the
+dimension of layer l.
+We outline the concept constraints used for two different types of concepts: static and dynamic
+concepts. Static concepts are defined to be found in a single state, whereas dynamic concepts are
+found in a sequence of states. An example of a static concept in autonomous driving is that the car
+is located on the highway. A dynamic concept is that the car is accelerating. While our framework
+only aims to discover dynamic concepts, we use static concepts to validate our method.
+4.1.1 Concept constraints for static concepts
+Static concepts are defined as concepts that only involve a single state. We use supervised data (labels
+indicate whether a state contains a concept c) to learn static concept vectors. These concepts encode
+human knowledge, and therefore, we can use them to validate our approach. One example of a static
+concept is the concept of ‘space’, which we can infer from a single state. For now, assume we have
+binary concepts2 and denote the presence of concept c(concept score) in chess position xby c(x) = 1,
+and c(x) = 0 otherwise. For each concept c, we can split a general set of chess positions X into
+positive examples X+, where the concept is present, and X−, where it is absent
+X+ = {x∈X : c(x) = 1}
+X−
+= {x∈X : c(x) = 0}.
+These positive and negative examples allow us to generate corresponding positive and negative
+examples of latent representations (intermediate post-activation representations in the network).
+The function fl(x) generates an activation for layer l given an input x:
+Z+
+l = {fl(x) : x∈X+}
+Z−
+l = {fl(x) : x∈X−},
+2We show how to handle non-binary concepts in §8.4.3.
+8
+Concept Discovery and Transfer in AlphaZero
+where zl = fl(x) denotes the latent representation obtained at layer l by passing input x through
+the network. See §8.2 for further details on how zl is extracted.
+The convex optimisation goal is to learn a sparse vector vc,l that represents a concept c. We
+hypothesise that the inner product vc,l·zl is higher3 for activations from Z+
+l (the set where the
+concept is present) than for activations from Z−
+l (the set where the concept is absent). Thus, the
+formulation becomes
+min ∥vc,l∥1 such that vc,l·z+
+l ≥vc,l·z−
+l ∀z+
+l ∈Z+
+l , z−
+l ∈Z−
+l. (2)
+We can evaluate how well a concept is represented by vc,l in the supervised setting by splitting X
+into two sets: Xtrain and Xtest and then vc,l only using Xtrain. We then measure the fraction of
+elements in Xtest on which the concept constraints hold. If vc,l represents the concept c well, we
+expect the concept constraint to hold on previously unseen activations derived from Xtest.
+4.1.2 Concept constraints for dynamic concepts
+Dynamic concepts are defined as concepts found in a sequence of states. While vc,l is found in the
+activation space of the policy-value network, we use the Monte Carlo Tree Search (MCTS) statistics
+to find candidates for meaningful sequences of states. MCTS generates a tree of possible moves and
+subsequent responses from the current chess position x0 (for details on the implementation of MCTS
+see Schrittwieser et al. (2019)). The exact details are not essential to understand for our procedure;
+what matters is that AZ chooses a rollout X+
+≤T = (x+
+1 ,x+
+2 ,x+
+3 ,...,x+
+T), where T is the maximum
+depth of the rollout, which terminates in the most favourable state according to AZ. We contrast
+this optimal rollout X+
+≤T with a sub-par rollout X−
+≤T, which is defined as a path in the MCTS search
+tree that is suboptimal, according to the value estimate or visit count in MCTS.
+The intuition behind our procedure is that X+
+≤T is chosen over X−
+≤T because of a concept c, and
+we assume the concept c is detectable by a linear probe at some layer l. The concept presence may
+affect planning in different ways. Consider two rollouts in MCTS, one chosen by AZ (X+
+≤T), and one
+not chosen by AZ, (X−
+≤T). There are three different possible explanations for why AZ chooses X+
+≤T
+over X−
+≤T:
+1. Active planning X+
+≤T increases the presence of a concept c. For example, the rollout X+
+≤T
+may increase the concept of piece activity.
+2. Prophylactic planning X+
+≤T avoids increasing the presence of a concept c. An example may
+be that the plan in X+
+≤T avoids losing a piece.
+3. Random X+
+≤T is arbitrarily chosen above the X−
+≤T, as all concepts are equally present in both
+rollouts and the value estimates of the final states are approximately equal.
+We are interested in scenarios 1 and 2 but not scenario 3. Scenario 3 can be filtered out by
+leveraging the fact that the two rollouts will have similar value estimates and visit counts in the
+MCTS statistics.
+Using a similar approach to static concepts, we derive our concept constraints on the vector vc,l
+by contrasting the positive and negative examples, except that this time our contrasting examples
+3A larger inner product corresponds to a higher cosine similarly.
+9
+Concept Discovery and Transfer in AlphaZero
+are pairs from the chosen rollout X+
+≤T and the subpar rollout X−
+≤T. We denote the activations at
+layer l at depth t by z+
+t,l and z−
+t,l for positive and negative examples, respectively. A single pair of
+positive and negative rollouts gives rise to the following convex optimisation problem
+min ∥vc,l∥1 (3)
+such that vc,l·z+
+t,l ≥vc,l·z−
+t,l ∀t≤T, (4)
+for scenario 1, with the inequality reversed for scenario 2.
+Figure 3: Contrasting the optimal rollout with subpar MCTS rollouts at different time steps. The
+green rollout shows the optimal rollout, and the red rollouts depict subpar trajectories. At each time
+step, MCTS finds subpar trajectories. We include each of these pairs in the concept constraints.
+We extend this idea by contrasting the optimal trajectory with multiple subpar trajectories
+across different MCTS depths. Figure 3 shows this idea. On the left side of Figure 3, we find the
+optimal and subpar trajectory at the initial chess position, t = 1. However, we can also use the
+MCTS statistics (value estimate and visit count) to find subpar trajectories at t= 2 (shown in the
+middle) and t = 3 (shown on the right). The idea behind using multiple subpar trajectories is to
+further reduce the solution space with the goal of reducing noise (thereby increasing the likelihood
+that the concept vector is meaningful) and decreasing the likelihood of learning a polysemantic
+vector.
+Let Z+
+≤T,l denote the latent representations in layer lcorresponding to the optimal rollout X+
+≤T,
+and Z−
+≤T,l,j denote the latent representations in layer l corresponding to the subpar rollout X−
+≤T,j
+selected at time step j. We find the dynamic concept as follows:
+min ||vc,l||1 (5)
+such that vc,l·z+
+t,l ≥vc,l·z−
+t,l,j ∀t≤T,j ≤˜
+T,
+˜
+˜
+where
+T denotes the maximum depth at which we find suboptimal rollouts.
+T = 3 in Figure 3. In
+˜
+general, we set
+T= T−5 to ensure the rollout is sufficiently deep. Details on how T is set can be
+found in §8.4.1.
+10
+Concept Discovery and Transfer in AlphaZero
+4.2 Filtering concepts
+Our approach (described in §4.1) provides many concept vectors, some or many of which represent
+known concepts or non-generalisable concepts (i.e., only applicable to a single chess position). In
+this section, we describe how we further filter concepts to ensure that they are useful (transferable)
+and novel. Our first filtering for usefulness is to see if we can teach a concept to a student network
+such that it leads to an improved performance on concept test positions. We describe this process of
+selecting only teachable concepts in §4.2.1. We further filter concepts based on novelty (§4.2.2) by
+finding representations in AZ’s self-play games that do not occur in a top-level human play dataset.
+4.2.1 Teachability
+Recall that we defined a concept as a unit of knowledge – a key aspect is that it is teachable to
+another AI agent or person, who can apply the concept to solve an unseen task (§3). To ensure our
+concepts are teachable, we use teachability as a selection criterion for the final concepts. The idea
+is simple:
+1. Phase 1: Baseline find an agent that does not know the concept. We can estimate the
+agent’s knowledge by evaluating its performance on a concept-related task.
+2. Phase 2: Teach the agent the concept using concept prototypes.
+3. Phase 3: Evaluate the agent’s performance on a concept-related task
+If a concept is teachable, we expect the agent’s performance to improve between the first and third
+steps. We use a similar process to evaluate when we evaluate our approach with humans (§6).
+Selecting prototypes. In Phase 2, we use AZ as a teacher to supervise a student network on
+a set of chess positions called ‘prototypes’ – chess positions that exemplify the use of a concept.
+For each candidate concept c, we have a concept vector vc,l. We want chess positions x from a
+dataset X that epitomises the concept c. For static concepts, we do this by computing a concept
+score c(x) = vc,l·fl(x) for every x ∈X and then selecting the top 2.5% of X according to the
+concept score c(x). We use 2.5%, as we found the concept score c(x) to be comparable to vc,l·z+
+l ,
+where z+
+l ∈ Z+
+l is the training set used to find vc,l. This procedure gives us a prototype set
+Xproto = {x∈X : c(x) in 2.5th percentile of c(x)}. For dynamic concepts, we find chess positions
+using the MCTS statistics. For each chess position x ∈X, we ran MCTS. Next, we found the
+chosen rollout X+ (and the corresponding latent representations Z+) and subpar rollout X− (and
+the corresponding latent representations Z−) as in §4.1.2. For a prototype xi ∈Xproto, we require
+that vc,l·z+
+i,t ≥vc,l·z−
+i,t∀t≤T.
+Teaching and measuring learning. Intuitively, we can interpret the set of prototypes as a
+curriculum. We can split Xproto into a train set Xtrain and a test set Xtest. The teacher (AZ)
+teaches the student by minimizing the KL divergence between the policies of the teacher (πt) and
+the student (πs) on the training prototypes: xi ∈Xtrain KL[πt(xi),πs(xi)]. Then, to determine
+whether the student has acquired the new knowledge, we evaluate the student’s performance on the
+test set prototypes by estimating how often the student and teacher select the same top-1 move
+T=
+xi ∈Xtest
+[argmax(πs(xi)),argmax(πt(xi))]. (6)
+11
+Concept Discovery and Transfer in AlphaZero
+Teaching using any curriculum may improve students’ performance on the task. To distill general
+learning from concept-specific learning, we compare the student’s performance when taught using
+concept prototypes versus random chess positions sampled from AZ’s games (but with meaningful
+plans). We sample the chess positions from AZ’s games instead of human games for two reasons:
+(1) AZ’s games tend to be of a higher quality than human games (as AZ has a higher Elo rating),
+and (2) the data is closer to AZ’s natural training data (avoiding any confounding effects due out
+of distribution data).
+Figure 4: Teachability: AZ Concepts. The y-axis shows how often the student and teacher select
+the same move (normalised version of Equation 6), and the x-axis shows the training time step. The
+dark dotted lines show the level of a training checkpoint at which AZ obtains the same level on the
+concept set as our student. Each plot is a different concept found in layer 19 (top) and in layer 23
+(bottom).
+Figure 4 shows the student’s performance in four settings: (1) student trained on concept c
+and evaluated on concept c (dark blue line); (2) student trained on concept c and evaluated on
+random data from AZ’s games (dark green line); (3) student trained on random data and evaluated
+on concept c (light blue line); and (4) student trained on random data and evaluated on random
+data (light green line). When teaching a student with concept-specific prototypes, the student also
+improves its performance on a random set of prototypes (dark green line) but less than on concept-
+specific prototypes (dark blue line). When a student was taught with randomly sampled chess
+positions, labelled with optimal play, it improves their performance significantly less (light lines)
+than when it was taught with concept-specific prototypes (dark lines). Naturally, the student learns
+quicker when taught with concept-specific prototypes (dark blue line) than random prototypes (light
+blue line). We also observe that concepts can be taught efficiently. The student’s performance after
+training for 50 epochs on a small set of prototypes would have taken 10K−100K epochs using
+self-play. Recall that the student is evaluated on a holdout test set, ruling out the possibility that
+the student network memorised the chess positions.
+12
+Concept Discovery and Transfer in AlphaZero
+We select the student to be the latest checkpoint for which the top-1 policy overlap is less than
+0.2, resulting in 97.6% of the concepts being filtered out.
+4.2.2 Novelty
+There are many different ways to ensure the novelty of concepts. We take two simple approaches:
+(1) ensure concepts are learnt during the later stages of AZ’s training and (2) filter concepts based
+on a novelty metric.
+Concepts are learnt during a late stage in AZ’s training. To find chess positions that are
+complex, we leverage AZ’s training history. We use two versions of AZ that differ by 75 Elo points.4
+To find interesting chess positions, we run through each game and select chess positions where the
+two versions of AZ disagree on the best move according to their policies. We only use these chess
+positions to discover concepts.
+Setup to measure novelty. While the previous section ensures that concepts that emerge in
+the final stages of training in AZ are complex by construction, it does not ensure that the concepts
+are novel to humans. One way to validate novelty is to determine whether the concepts arise in
+AZ’s games but not in human games. Leveraging the fact that concepts are represented in the
+latent space as a vector, we can compare the vector space of AZ games to that of human games.
+Specifically, let Za
+l denote a matrix where we stack the latent representations in layer l of 17,184
+chess positions sampled from AZ’s games. Each row represents a chess position, and each column
+represents a dimension in latent space in layer l. Similarly, we define Zh
+l as a matrix of 17,184 chess
+positions sampled from human games. Using the latent representations, (1) we first get evidence
+that AZ’s game is likely to contain new concepts using a rank experiment, and then (2) measure the
+novelty scores by regressing concepts onto AZ’s games vector space and human games vector space
+on which we filter concepts based.
+AZ games likely to contain new concepts compared to human games. First, we aim to
+establish whether AZ games contain something new compared to human games. We approach the
+question by contrasting the number of concepts encoded in both. The number of the basis vectors
+(or ranks of Zh
+l and Za
+l ) estimates the size of the span of the latent representations of the games -
+informally, we can think of it as a proxy for the number of concepts.
+As shown in Table 1, the ranks for Zh
+l and Za
+l vary across different layers. We focus on the
+final layers in the architecture as these more directly impact the output. Note that while the rank
+of inputs for both humans and AZ games are similar, AZ games’ rank is higher than the humans
+games’ rank at layers 19 (final layer in main bottleneck) and 23 (policy layer), hinting that there
+might be concepts present in AZ games that are not in human games. Therefore, we focus on finding
+new concepts in these layers.
+4For reference, the expected score of a player rated 75 Elo points higher is 0.68, where 1 point is given for a win,
+0.5 for a draw, and 0 for a loss. 75 Elo points is a large Elo difference, particularly at AZ’s playing strength.
+13
+Concept Discovery and Transfer in AlphaZero
+Table 1: Rank of latent representation of Human Games and AZ’s
+Games
+Input Layer 19 Layer 20 Layer 21 Layer 23
+Rank Human data 730 7857 64 86 6544
+AZ data 728 8269 64 88 6771
+Theoretical maximum rank 7616 16384 64 256 16384
+Dimensions [8,8,119] [8,8,256] [64] [256] [8,8,256]
+Novelty Scores for filtering We define the novelty scores based on how well a concept vector
+can be reconstructed using a set of basis vectors that arise in AZ’s games. Naturally, a lower
+reconstruction loss means that the concept is better represented using a set of given basis vectors.
+In other words, we look for concepts that are better explained using AZ’s language (basis vectors)
+than humans’. We define novelty score as the difference between concept’s reconstruction loss (see
+Equation 7) when using basis vectors from humans’ game and AZ games. A higher score means a
+closer alignment with the basis vectors arising from AZ’s games.
+Specifically, for Zh
+l and Za
+l , we find the singular value decomposition to find the basis of the
+space spanned by AZ’s and human games
+Zh
+l = Uh
+l Σh
+l Vh⊤
+l ,
+Za
+l = Ua
+l Σa
+lVa⊤
+l ,
+where the columns of Uh
+l and Ua
+l form an orthonormal basis for the rows of Zh
+l and Za
+l , respectively;
+Σh
+l and Σa
+l are the singular value matrices; and the columns of Vh⊤
+l and Va⊤
+l form the orthonormal
+basis for the columns of Zh
+l and Za
+l respectively.
+The novelty score of concept vector vc,l is defined as
+2
+2
+min
+βi,l
+vc,l−
+k
+i=1
+βi,luh
+i,l
+−min
+γi,l
+vc,l−
+k
+i=1
+γi,lua
+i,l
+, (7)
+where βi,l, γi,l are coefficients estimated using linear regression, ua
+i,l and uh
+i,l are columns of Ua
+l and
+Uh
+l , respectively, and k is the number of basis vectors used. We do not set k as the rank of the
+matrix because they differ for Za
+l and Zh
+l , and doing so would favour the matrix with the largest
+rank. Instead, we estimate Equation 7 for various values for k.
+Figure 5 shows the novelty scores for concepts in layer 19 for 120 concepts. We accept concepts
+for which the reconstruction error using AZ’s basis vectors is less than that of the human game’s
+basis vectors for every k. The light green lines denote the novelty scores for the concepts we accept,
+and the light blue lines denote the novelty scores for the concepts we reject.
+14
+Concept Discovery and Transfer in AlphaZero
+Figure 5: Filtering concepts based on novelty scores. Concepts for which the reconstruction error
+using AZ’s basis vectors is less than the reconstruction error using human game’s basis vectors for
+every k are accepted (not filtered). The darker green and blue lines show the average over the
+accepted and rejected concepts.
+Of the remaining concepts after teachability-based filtering, we remove a further 27.1% using
+the novelty metric.
+5 Method evaluation
+This section includes algorithmic evaluations of our proposed concept discovery method. Table 2
+summarises the datasets used; further details on each dataset can be found in §8.4.2, and implemen-
+tation details for each dataset can be found in §8.4.3.
+Table 2: Datasets Summaries: from concepts more known to hu-
+mans (top rows) to AZ (bottom rows). S denotes strategic and T
+denotes tactical.
+Name Concept Type Type of Complexity
+S vs. T Game Phase Knowledge
+Piece N/A All Human Low
+Stockfish Both All Human Varies
+Strategic Test Suite (STS) S Middle/End Human Medium
+Opening S Begin Human/AZ Varies
+AlphaZero (games) Both All AZ High
+5.1 Evaluation of the proposed convex optimisation framework for finding
+concept vectors
+Using the datasets mentioned above, we find concept vectors using the approaches described in
+§4.1.1 and §4.1.2. While we use layer 19 for all other sections due to its potential novelty according
+to spectral analysis in §4.2.2, we conduct our evaluation on a few additional layers here: the first
+15
+Concept Discovery and Transfer in AlphaZero
+latent representation in the policy head (layer 23); and the latent representations in the value head
+(layer 20 and 21) (See §8.2). These layers are selected due to their proximity to the network outputs
+– the policy and value estimate.
+We first validate our approach by showing the convex optimisation formulation can be used
+to find the vector representations of a concept using labelled data (§5.1.1) and show that this can
+be done efficiently with a small number of labels (§5.1.2). Next, we further validate our approach
+by showing that amplifying the concept vector in the latent representation makes AZ’s moves to
+be more similar to the concept (§5.1.3). This section focuses on validating the convex optimisation
+framework.
+5.1.1 Do the concept constraints hold for a test dataset?
+To evaluate our framework and thus the quality of the vector representations of the supervised
+concept, we measure the percentage of times the concept constraints hold on the test set (80/20
+train/test split), as shown in Table 3. We find that most datasets led to a high accuracy, which is
+an indication of quality concept vectors. A concept-level breakdown of the accuracy for each dataset
+can be found in §8.9.1.
+Table 3: Evaluation: % the concept constraints hold on test data.
+The standard error is shown in parentheses.
+Concept Layer 19 Layer 20 Layer 21 Layer 23
+Pieces 0.99 (0.00) 0.98 (0.00) 0.95 (0.00) 0.99 (0.00)
+Stockfish 0.76 (0.03) 0.75 (0.03) 0.73 (0.02) 0.77 (0.02)
+STS 0.92 (0.09) 0.92 (0.09) 0.92 (0.06) 0.90 (0.06)
+Opening (general) 1.00 (0.00) 1.00 (0.00) 1.00 (0.00) 1.00 (0.00)
+Openings (per line) 0.99 (0.13) 0.99 (0.14) 0.99 (0.14) 0.99 (0.13)
+5.1.2 How many data points do we need to learn a concept?
+We can use labelled examples to evaluate the concept vector quality (as in the previous section),
+but they can be hard to come by in practice. This section shows that our formulation can find
+concept vectors efficiently using a few examples (for the concept constraints). We measure the test
+set accuracy (as in §5.1.1) while varying sizes of the training set for two datasets: pieces and the
+strategic test suite (STS). Here, we discuss the result for the piece dataset. The results for the STS
+dataset are similar and can be found in §8.10.
+As shown in Figure 6, we find that the method reaches close to full-set accuracy with only a few
+samples – often as little as 10 data points on the pieces dataset. Interestingly, we observe relatively
+lower performance in the value head (layer 20) than the policy head (layer 23). One potential
+explanation is that the concept of a specific piece no longer has to exist when estimating the value,
+which is a scalar – a highly compressed representation of the state of the game. We speculate that
+it is possible that simple concepts are combined with other concepts. For example, the network may
+encode the presence of light pieces, i.e., bishops and knights, rather than the presence of bishops.
+This may explain the relatively low, but not significantly lower performance in layer 20.
+16
+Concept Discovery and Transfer in AlphaZero
+Figure 6: Sample efficiency of convex optimisation framework, averaged across 10 seeds, for the
+bottleneck layer (19), value head (20) and policy head (23).
+5.1.3 Does amplifying concept vectors increase concept-related behavior?
+We want to (1) determine whether the concept vector captures the intended concept and (2) un-
+derstand whether the concept influences AZ’s output (policy). (2) is important as a concept may
+exist in a latent representation but not be used by the network for its predictions. To investigate
+these properties, we use concept amplification. Let zl denote the latent representation in layer l of
+a chess position x. To amplify the presence of a concept, we nudge the latent representation in the
+direction of the concept vector vc,l
+˜
+zl = (1−α)zl + αβ ∥zl∥
+∥vc,l∥vc,l, (8)
+where α ∈[0,1] and β are hyper-parameters for the size of the perturbation; and ||·||is the ℓ2
+norm. We use cross-validation to determine β, and find that β = 0.01 is the best overall (see §8.5).
+We report our results for various α in Figure 7 using the STS dataset. The STS dataset includes
+different types of puzzles grouped according to a strategic theme (such as ’square vacancy’). For
+each concept, there are 100 chess positions (X) and a solution set Si for each chess position xi ∈X.
+The solution moves require applying the concept given a chess position. As a baseline, we first
+evaluate AZ’s performance by recording the percentage of times the move selected by AZ under the
+policy is in the solution set:
+A=
+[argmax πl(zi,l) ∈Si], (9)
+i
+where πl(zi,l) is AZ’s policy on the latent representation zi,l, and [·] is an indicator function that is
+equal to 1 if the move selected by AZ is in the solution set Si. We compare the performance difference
+˜
+between with and without concept amplification and report the normalised values (
+A−A)/A in
+Figure 7.
+As this experiment focuses on the impact of the concept on the predicted move (only the policy
+output, not the value), we analyse the performance of concepts found in layers 18 and 19 (layers
+before policy and value head split, see §8.2), and layer 23 (policy head).
+17
+Concept Discovery and Transfer in AlphaZero
+Figure 7: Performance improvement in solving puzzles using STS dataset across different αvalues (x-
+axis). Layers 18 (left) and 19 (centre) are before value/policy head split, and the policy head (layer
+23) (right). Each line indicates a set of concepts with different quality (measured by test accuracy
+as done in §5.1.1). Higher quality (high threshold, orange line) achieves the highest improvement.
+Each line in Figure 7 represents the results for a different concept quality, where concept quality
+is measured by test accuracy as in §5.1.1. We observe that amplifying the concept can improve AZ’s
+performance on the puzzles of the concept. Naturally, the quality of concepts influences this; concepts
+with higher test accuracy lead to a larger performance improvement, suggesting a higher test score
+is a good proxy for how well the concept vector captures the semantic meaning of the concept.
+6 Human evaluation
+We investigate whether top chess grandmasters can successfully learn and subsequently apply the
+concepts we discovered (in §4). In particular, we investigate if it is possible to learn these concepts
+via exposure to a small set of prototypes of each concept. These prototypes are found using a
+concept vector as in §4.2.1, and then filtered based on a set of criteria aimed at identifying the most
+relevant high-quality prototypes (see §8.8 for more information). Learning from prototypes is similar
+to the established approaches to teaching chess. Chess students are often presented with puzzles
+sampled according to a theme (opening, chess position type, piece sacrifices, etc.), and practicing
+puzzle solving (i.e., finding the correct next moves) is one way of improving their overall strength
+and ability (Alisa Melekhina, 2014).
+Henceforth, we use puzzles to denote prototypes and their ‘solutions’ (AZ’s selected move).
+Human evaluation with grandmasters follows three phases, similar to how teachability is measured
+§4.2.1:
+• Phase 1: Measuring baseline performance. Each grandmaster provides solutions for a
+set of provided puzzles corresponding to a set of concepts. This phase determines the baseline
+performance: the number of puzzles in which the chess grandmaster gets the continuation
+correct before the learning phase.
+• Phase 2: Learning from AZ’s calculations. The same puzzles as in Phase 1 are shown
+to chess grandmasters alongside the associated AZ’s suggested top line based on MCTS cal-
+culations for each puzzle. This serves as the simplest way of teaching.
+• Phase 3: Measuring final performance. Grandmasters are tasked with providing solutions
+for a test set of unseen puzzles sampled from the same concepts they have seen in Phase 1. We
+18
+Concept Discovery and Transfer in AlphaZero
+compute the grandmasters’ accuracy on the puzzle test set and compare it to their performance
+on the puzzle training set in Phase 1 to measure whether their performance changes.
+We work with four players, all of whom hold the grandmaster title; one of our participants is rated
+2600-2700, and three are rated 2700-2800. At each stage, we also asked the grandmasters to provide
+a summary of their thought process in free form. As each puzzle is complex, the study participants
+would likely spend considerable time on each puzzle to analyse the chess positions in great depth.
+Therefore, to avoid over-burdening the study participants, they were presented with four puzzles
+(per concept) for 3-4 discovered concepts at each stage of the study. In total, each grandmaster
+saw 36 to 48 chess puzzles. While there was some overlap between study participants in terms of
+puzzles shown, different participants were shown different concepts. Given that the participants had
+a limited amount of time and the high time investment per puzzle, this randomisation allows us to
+explore a more extensive concept set (compared to showing every grandmaster the same concepts and
+puzzles). While some chess concepts may be more teachable than others, it is difficult to establish
+this beforehand without inserting human bias.
+6.1 Grandmaster performance
+Table 4: Improvements in grandmasters’ performance. The per-
+centage scores are the % of puzzles that the grandmaster solved
+correctly (according to AZ’s solution). # Puzzles is the number of
+puzzles shown to the grandmaster in total.
+Grandmaster Percentage Score # Puzzles
+Phase 1 Phase 3 Improvement
+1 0 42 +42 36
+2 33 58 +25 36
+3 25 42 +16 36
+4 38 44 +6 48
+Overall, we find that all study participants improve notably between phases 1 and 3, as shown in
+Table 4, suggesting that the chess grandmasters were able to learn and apply their understanding of
+the represented AZ chess concepts. The magnitude of improvement does not correlate with the chess
+player’s strength (i.e., Elo rating). Below, we discuss factors that may have influenced performance:
+• Variability in difficulty and quality. We filter prototypes (as described in §4.2) to ensure
+quality and complexity. However, the difficulty and quality of puzzles players received may
+vary across puzzles.
+• Variability in teachability. While we filter based on teachability (as described in §4.2.1),
+the teachability metric is based on teaching the concept to another AI agent, which may be
+inherently different from teaching humans.
+• Overthinking. We observed that grandmasters often mention AZ’s move in Phase 3 in
+their free-form comments but ultimately did not choose the move (which was not counted
+as ‘correct’). We speculate that this may be because players are more familiar with existing
+strategies in their decision process, despite having learnt the concept.
+19
+Concept Discovery and Transfer in AlphaZero
+6.2 Qualitative analysis of the concepts and illustrative examples
+In this section, we provide a qualitative analysis of some concepts with the associated puzzles
+(plotted using the chess python package (Fiekas, 2023)), along with the grandmasters’ analysis of
+the puzzles and the provided AZ suggestions. Any text or notation referring to the chess board
+or moves is written in this font. When giving direct quotes, we refrain from providing player’s
+names to preserve anonymity. These examples will cover some cases of successful and some cases of
+unsuccessful learning. We discuss potential sources of differences between humans and AZ in §6.2.3.
+Overall, the grandmasters appreciated the concepts, describing them as ‘clever’ (Figure 8),
+‘very interesting’ (Figure 16), and ‘very nice’ (Figure 18). Further, they found that the ideas often
+contained novel elements, commenting that the moves were ‘something new’ and even ‘not natural’
+(Figures 16) and 10). Often, the grandmasters found the positions were very complex – making
+remarks such as that it was “very complicated - not easy to understand what to do”. Even when
+seeing AZ’s solutions, they remarked that it was a ‘very nice idea which is hard to spot’ (Figure 22).
+6.2.1 Concept example: positive knowledge transfer
+Here, we explore a concept that possesses both strategic and prophylactic characteristics, involving
+plans that improve the player’s piece placement while restricting the opponent’s piece activity.
+This concept contains an additional element of exploiting tactical motifs and weaknesses, combining
+strategic and tactical play. We speculate that the concept is learnable to humans, as the grandmaster
+who trained on the concept puzzles improved their performance between Phases 1 and 3. In Phase
+1, they were not able to identify AZ’s plan in any concept puzzle (0/4), whereas they successfully
+identified the correct AZ plan in 2/4 of the concept puzzles in Phase 3.
+Figures 8 and 10 show two of the puzzles provided to a grandmaster in Phase 1. In Figure 8,
+AZ plays the move 9.Bg5; the idea is to provoke 9...h6 before retreating to the square e3, thereby
+inducing a structural weakness. Instead, the grandmaster chose 9.Be3, a natural move to develop
+the bishop. After seeing AZ’s calculations, the grandmaster acknowledged the strength of provoking
+this weakness:
+“9.Be3 allows Black the clever option of playing [9...Nxf3 10.Qxf3] Nh5 [as provided
+by AZ, followed by] f5 ... but 9.Bg5 is clever as it provokes h6 after which f5 is not great
+and also [the pawn on] h6 serves as a hook for the pawn advance g4-g5. Blacks’ plan
+of stopping c5 with b6 and playing h4-h5 is interesting too but with g4 anyways White
+manages to open lines so I would prefer White there.”
+The idea of playing provocative bishop moves to induce pawn weaknesses is not new and arises
+in human play. However, the interesting and potentially novel element here lies in the planned
+strategic queen sacrifice that emerges in one of the critical lines in the MCTS calculations. Consider
+one such critical continuation:
+9.Bg5 h6 10.Be3 O-O 11.Nxd4 exd4 12.Qxd4 Ng4 13.hxg4!
+Queen sacrifices are among the most beautiful (and rare) tactical motifs in chess, as they
+go against the established chess principles – do not trade more valuable pieces (i.e., the queen)
+for less valuable pieces (a knight and bishop). However, here AZ’s queen sacrifice is strategic –
+after sacrificing the queen, White continues developing their pieces. The line continues 13...Bxd4
+14.Bxd4, as shown in the left of Figure 9. Here, due to the pawn on h6, Black’s king is vulnerable,
+20
+Concept Discovery and Transfer in AlphaZero
+Figure 8: Puzzle of shown in Phase 1. White is to play.
+AZ’s calculations: 9.Bg5 (9. Be3 Nxf3+ (9...O-O 10.Nxd4 exd4 11.Bxd4 Nxe4 12.Nxe4
+Qh4 13.Bxg7 Qxe4+ 14.Qe2 Qxe2+ 15.Bxe2 Kxg7 16.Kd2 Bd7) 10.Qxf3 Nh5 11.g3 O-O
+12.Be2 f5 13.exf5 Bxf5 14.Qg2 Bd7 15.O-O-O a6 16.c5) 9...Nxf3+ 10.Qxf3 h6 11.Be3
+b6 12.Bd3 Qe7 13.Qe2 a6 14.Qd2 Nd7 15.Bc2 h5 16.O-O-O h4 17.g4 White is slightly
+better
+Figure 9: Further analysis of the puzzle in Figure 8. In both puzzles, Black is to move.
+and White is better. Therefore, it was critical to play 9.Bg5, rather than 9.Be3, to make the queen
+sacrifice feasible by creating this weakness. The puzzle on the right of Figure 9 arises in the same
+line if one opts for immediate 9.Be3 instead, failing to induce h6 first. Without the pawn on h6,
+White is lost, highlighting this is the critical positional element.
+21
+Concept Discovery and Transfer in AlphaZero
+In general, some moves in the AZ’s calculations are more important for the concept than others.
+In our convex optimisation formulation, we do not require the concept to be equally important for
+every chess position (see Equation 5). This is illustrated in the previous example, where Bg5 is more
+important for the concept.
+Figure 10: Second puzzle shown in Phase 1. White is to move.
+AZ’s calculations: 21.Qd2 Qc7 (21...Rh7 22.h5 Rdh8 23.Rh3 Qc7 24.b4 Ne4 25.Nxe4
+dxe4 26.g5 gxh5 27.a4) 22.Bf3 Rh7 23.Rh3 Rdh8 24.Rdh1 Ne8 25.Bd1 (25.b4 f6 26.Bd1
+e5) White is slightly better
+The next puzzle from the same concept, also given in Phase 1, is shown in Figure 10. This
+puzzle is of particular interest due to the unconventional plan of AZ – it increases space on both
+sides of the board, expanding with the pawn move b4 while the king is still on b1. To this end,
+AZ initiates this plan with the prophylactic move 21.Qd2, preventing the immediate 21...Ne4 by
+Black.
+Unlike AZ, the grandmaster’s suggestion in this puzzle was 21.g5, with the intention of fol-
+lowing up with 21..Nh5 22.Bxh5 Rxh5 23.Rh3 Rdh8 24.Rdh1. Upon seeing the suggested AZ line
+starting with 21.Qd2, however, the grandmaster study participant remarked
+“21.Qd2 is a useful move as it stops Ne4 and protects f4 and can be better placed in case
+of b4 in the future. One curious line [given by AZ] is 21...Rh7 [22.h5 Rdh8] 23.Rh3
+gxh5 24.g5 Ng4 White can just play 25.Rf1 and then focus on getting the b4 [pawn]
+break, which is not natural.”
+The unconventional plan of pushing the pawn to b4 with the king potentially exposed on b1 is
+particularly strong in this chess position (shown in Figure 11) as it allows White to gain space and
+open up the chess position under unfavourable circumstances for Black, and claim an advantage.
+Therefore, the more general rules here are discarded based on concrete analysis. For example
+21.Qd2 Rh7 22.h5 Rdh8 23.Rh3 gxh5 24.g5 Ng4 25.Rf1!? Nf8 26.b4!! Qxb4+ 27.Ka1
+22
+Concept Discovery and Transfer in AlphaZero
+Figure 11: Expanding on the critical line in the puzzle shown in Figure 10. White has just played
+b4.
+Qa5 28.f5! exf5 29.Qb2 Ne6 30.Nxd5!! cxd5 31.Ra3 Qc7 32.Bxa6 White is better.
+In this line, we see the dynamic play of AZ: the rooks from f1 and h3, switch over to the b-file to
+attack Black’s king.
+So far, the ideas in both positions were missed by the grandmaster. AZ’s ideas require uncon-
+ventional continuations that go against common human chess principles. Both of these observations
+hint at the existence of super-human knowledge (M−H).
+Figure 12: In the left puzzle, White is to move. In the right puzzle, Black is to move.
+23
+Concept Discovery and Transfer in AlphaZero
+Figure 12 shows the puzzle from the same concept provided to the same grandmaster in Phase
+3; Phase 3 tested whether the grandmasters had learnt the concept. As before, the puzzles un-
+derscore the concept’s multifaceted attributes, encompassing its prophylactic characteristics and its
+integration of tactical and strategic elements.
+In the puzzle (from Phase 3) shown on the left of Figure 12, the grandmaster correctly found
+the move suggested by AZ: 24.Bb3, with the idea of forcing the Black rook on e8 into a more passive
+position (d8 to defend the pawn) prior to commencing activity on the other side of the board. The
+idea can be seen in a possible continuation:
+24...Rd8 25.Ba4 Na5 26.Rdh1 Nc4? 27.Bh6 and White picks up the pawn on f7.
+As in the previous puzzles, AZ uses both sides of the board to optimise piece activity.
+In the puzzle, shown on the right in Figure 12, the grandmaster again found the correct idea:
+22...Bc6, with the idea of preventing the critical pawn advance 23.f4 because of:
+23.f4 Qb7 24.Nc3 exf4 25.Rxf4, resulting in a weakened pawn structure,
+where White cannot recapture with 25.gxf4 as e4 is hanging. The move 22...Bc6 is both prophy-
+lactic and tactical; it prevents White from executing their plan to advance the kingside pawns while
+improving Black’s position by activating the bishop and rook.
+The overall improvement of the grandmaster on this concept suggests that they may have learnt
+AZ’s concept, thereby expanding H with (M−H). Other examples of concept learning can be found
+in §8.1.
+Figure 13: Graph of AZ’s concept in Figures 8, 10 9 and 12 between AZ’s (white), strategic (green)
+and Stockfish concepts (purple). The information in the parentheses means the layer in which the
+concept is found, and w = white, b=black, eg= endgame, mg = middlegame, ph=phased. The edge
+color denotes the edge weight.
+Understanding AZ’s concept using graph analysis and human-labelled concepts. Using
+a simple way to learn a graph (see §8.7) between concept vectors, we discover strong relationships
+24
+Concept Discovery and Transfer in AlphaZero
+between existing and discovered concepts to gain further insight into the concept meaning (shown
+in Figure 13). Edge weight is influenced by (1) the strength of the relation between two concepts
+and (2) the frequencies at which concepts co-occur. Below, we further discuss the two concepts with
+the largest edge weights.
+Space. AZ’s concept has a strong positive weight on the outgoing edge with the (White-side)
+space concept. In puzzles where White is to move (Figures 8, 10 and 12), an important component
+of the plan is to increase space. In a similar vein, given that the idea is to increase space, which
+is ‘easier’/more likely if the initial value is lower, AZ has a negatively weighted incoming edge with
+the concept space.
+Recapture. We observe positive incoming and outgoing edge weights with the recapture
+concept. Recall that we have dynamic concepts, which refer to a sequence of states. As such,
+we postulate that this connection is because the plan may be to recapture/gain material in the
+subsequent chess positions, as in the puzzles in Figures 8 and 12 (left side).
+6.2.2 Concept example: unsuccessful learning
+This concept is related to gaining and playing with a space advantage with positional advantage
+despite less material. In this section, we provide an example of when a grandmaster found the correct
+move in Phase 1, but provided an incorrect (i.e., not AZ’s choice) move in Phase 3. The puzzle on
+the left side in Figure 14 was provided to the grandmaster in Phase 1, and they correctly chose the
+same move as AZ: g4. However, while the grandmaster found the correct move, there were further
+finesses in AZ’s calculations that the grandmaster missed during their time-constrained analysis:
+White is a pawn down, [and AZ plays the move I suggested] g4 ... The computer plays
+with h4-h5 [and] g4 and the queen on f2 or g2. White is playing on the kingside.5 Black
+has no active moves, is playing Rd8 or [R]f8, Kh8. Seems convincing to me. On g6 [AZ]
+goes [Q]g2 which is nice, it didn’t occur to me. I was mainly focused on making h4
+work for White. White is not in a hurry, will at some point play g5. Compensation, zero
+counterplay, and AZ is acting on these premises.
+As remarked by the grandmaster, AZ is a pawn down, however, Black’s pieces, particularly
+the Bishop on b7, are placed passively. Instead of prioritising regaining material, AZ focuses on
+improving the kingside position. While the grandmaster understood the general plan, they missed
+the intricate idea Qg2, and slowly advancing the g and h pawns.
+The puzzle on the right in Figure 14 was provided to the grandmaster in Phase 3. Similar to
+the previous example, AZ focuses on space rather than recapturing material. It continues with the
+move 18.a4, which was rejected by the grandmaster on account of 18.Rc5, where Black tries to
+maintain the material advantage. However, AZ finds the rook on c5 misplaced and continues
+18.a4 Rc5 19.a5 Be7 20.a6 where after Bf6? White has 21.d4
+The idea behind the pawn advance is to weaken Black’s pawn structure.
+Overall, the evidence suggests that the grandmaster did not learn this concept. Here, AZ selects
+5For readers - the queenside refers to the left side marked a-d and the kingside refers to the right side of the board
+marked e-h.
+25
+Concept Discovery and Transfer in AlphaZero
+Figure 14: In both puzzles, White is to move.
+AZ’s calculations: 33.g4 g6 (33...f6 34.Qg2 Rf8 35.Rf1; 33...Rad8 34.Qf2 f6 35.Rg1)
+34.Qf2 Kh8 35.h4 White is better
+stronger moves due to its prioritisation of concepts (e.g., focusing on space and activity). Humans
+tend to prioritise these concepts differently (e.g., prioritising bringing the king to a safe location as
+soon as possible). This concept may be inherently difficult and require further examples to learn.
+Figure 15: Graph of AZ Concept in Figure 14 between AZ’s (white), strategic (green) and Stockfish
+concepts (purple). The information in the parentheses is the layer number in which the concept is
+found. w = white, b=black, eg= endgame, mg = middlegame, ph=phased. The edge color denotes
+the edge weight.
+26
+Concept Discovery and Transfer in AlphaZero
+Understanding AZ’s concept using graph analysis and human-labelled concepts. Fig-
+ure 15 shows the relationship between AZ’s concept and high-quality human-labelled concepts. The
+graph is dense, and we elaborate on the two concepts with the largest edge weight.
+Rook. AZ’s concept has an incoming positive edge with the rook (activity) concept. In the
+puzzles in Figure 14, we observe that white White has active rooks (the rooks on a1 and c5, in the
+left chess position) or plans to activate the rook (the rook on a1, in the chess position on the right).
+King. AZ’s concept has an outgoing negative edge with king safety. In the chess positions
+in Figure 14, the king is less safe than usual. In the left chess position in Figure 14, AZ pushes
+forward the pawn to g4 (and later the pawn to h4) around the king – thereby removing some of
+the king’s defenders. In the right position, White does not castle to improve the king’s safety but
+instead leaves the king in the centre.
+Further examples of concept puzzles can be found in Section 8.1.
+6.2.3 Differences between humans and AZ
+In this section, we share a few observed differences between the grandmasters and AZ and speculate
+where they come from. While we do not have definitive answers, the discussion may lead to further
+research.
+The qualitative examples suggest that AZ has different priors over the relevance of concepts in a
+chess position than humans. Human chess players formulate and adopt heuristic chess principles to
+inform their analysis, predisposing them to biases that influence which concepts they deem relevant
+for specific chess positions. An example is the three ‘golden rules’ of the opening: control the
+centre, develop your pieces, and bring your king to safety (Hansen, 2021; Brunia and van Wijgerden,
+2021; King, 2000). Consequentially, in opening, humans may focus on moves that align with these
+guidelines. Instead, AZ is self-taught and does not seem to have the same priors over chess concepts
+as humans. We believe this lack of prior allows AZ to be more flexible – it can apply concepts to
+various different chess positions and change plans quickly. In essence, AZ formulates its own priors
+over the relevance of chess concepts for a given chess position. Examples of this behavior are that
+AZ plays over the entire board, as opposed to focusing on a specific side (see, e.g., Figures 16, 17,
+12, and 19); places less importance on the material value of pieces, and prioritises space and piece
+activity (see, e.g., Figures 9 or 14). This may result in the super-human application of concepts,
+and new concepts.
+One may ask where do the differences between AZ’s and humans’ play come from? We conjecture
+that they may arise from differences in objectives and capabilities. AZ learnt to play chess against
+itself. As such, AZ assumes optimal play and information symmetry.6 On the other hand, humans
+play chess against other humans and, therefore, may assume information asymmetry and imperfect
+play. This leads to a difference in behaviour: while AZ focuses on finding the best move, human chess
+players often make practical choices. Humans’ choices do not always increase the expected outcome
+against an optimal opponent (their choices may even slightly decrease the expected outcome) but
+may increase their odds against another human. For example, in drawn chess positions, humans may
+try to complicate the chess position or opt for continuations where the best moves are less clear-cut
+in hopes that their opponent makes a mistake (see Figure 23). However, AZ will try to find the
+6With information symmetry, we mean that Black and White have the same general knowledge and perform the
+same calculations in a given chess position.
+27
+Concept Discovery and Transfer in AlphaZero
+optimal plan, disregarding aspects such as complexity. Therefore, AZ’s play may be fundamentally
+different and better reflect conceptually relevant plans in a chess position.
+Another difference between humans and AZ’s play is the role of time. Humans have limited
+energy7 and time allocation for a game. In chess positions where humans are better, they often
+simplify the chess position to try to secure the win as quickly as possible and minimise risk (see,
+e.g., the grandmasters’ chosen moves in Figures 22 and 21). However, AZ does not care about how
+quickly the game finishes. The training loss function does not have a penalty term to encourage
+winning as quickly as possible. As a result, it has a different treatment of time. This results in
+sometimes choosing slow strategic wins (as can be seen in the chess positions in Figure 21). While
+the lack of time constraint may lead to super-human concepts, it also may result in complex concepts
+that are difficult for humans to learn.
+Naturally, AZ and humans have different computational capacities. As a result, AZ can opt
+for more computationally expensive moves and, therefore, defend complicated chess positions where
+humans might be more hesitant. In terms of playing style, AZ will often opt for what it believes
+is the optimal move, while humans have a more limited computing budget and may opt for a safer
+move. In chess, safer is used to describe continuation where there is less probability of making an
+incorrect move. Sometimes, humans may even play a slightly suboptimal move to minimise the risk.
+We see this phenomenon in Figures 22 and 23. While computational capacity cannot be transferred,
+it may still lead to super-human concepts, as AZ can find new ideas that can still be taught to
+humans.
+7 Conclusion
+Our research represents a first step toward understanding the potential of human learning from
+Artificial Intelligence (AI). In this work, we focused on AlphaZero (AZ) – an AI model that learned to
+play chess at a super-human level through self-play without prior knowledge or human bias. Through
+spectral analysis, we show that AZ’s games encode features that are not present in human games,
+providing evidence for the existence of super-human knowledge. To extract knowledge from AZ’s
+representational space, we developed a framework to uncover new chess concepts in an unsupervised
+fashion. We discover unsupervised concepts by leveraging AZ’s training history to curate a set of
+complex chess positions. We ensured each concept was informative, by verifying that the concept
+can be taught to another AI agent, and novel, through a spectral analysis of human and AZ games.
+Communicating novel concepts requires a common language between humans and AI. We bypass
+the need for this language by creating puzzles for each concept.
+We collaborated with four world-top grandmasters to (1) validate the human capacity to com-
+prehend and apply these concepts by studying AZ’s concept prototypes and (2) improve our under-
+standing of the differences between AZ’s and humans’ chess representation space. All four grand-
+masters improved their performance after learning concepts compared to baseline performance. We
+speculate that the differences between AZ and humans may stem from (1) prior biases over con-
+cepts, including their perceived applicability, importance, and how they can be combined with other
+concepts. For example, AZ shows a reduced emphasis on factors such as material value and is more
+agile in switching between playing on different sides of the board. (2) a difference in the motivation
+and objectives when playing chess; AZ is trained to accurately evaluate the current chess position,
+7Classical time control (see match time controls in FIDE, 2019) chess games take hours.
+28
+Concept Discovery and Transfer in AlphaZero
+assuming optimal play.
+There are several aspects of the work that could be further explored. In our work, we found a
+subset of all possible concepts. For example, we limited our investigation to linear sparse concept
+vectors. However, other concepts may be discovered in the form of non-linear vectors. Additionally,
+the current work focuses on finding a single concept to explain a plan. However, a plan may contain
+multiple concepts. As such, an interesting aspect to further explore is how these concepts relate to
+each other and influence the plan.
+Further work could also explore the optimal conditions for humans to learn novel concepts. We
+allotted a fixed time budget for grandmasters to assimilate the concepts. However, it is plausible that
+an unlimited time budget could yield more profound and more intricate insights. In our research, we
+provided grandmasters with part of AZ’s Monte Carlo Tree Search (MCTS), in which the rollouts
+are motivated by the concept, as an explanation for the concept. We used this approach to keep the
+explanations as familiar and simple as possible. Nonetheless, it would be interesting to augment this
+phase with an interactive component: e.g., for each puzzle, humans can actively engage with AZ by
+playing moves and asking AZ what its response is. This interactive element would allow humans
+to investigate counterfactual scenarios, allowing for a deeper understanding why AZ did not select
+their solutions or approaches.
+Acknowledgements
+We would like to thank the four grandmasters who participated in our study – Vladimir Kramnik,
+Dommaraju Gukesh, Hou Yifan, and Maxime Vachier-Lagrave. Without them, this work would not
+have been possible. We would also like to thank Tom Zahavy, Adam Pearce, Kevin Waugh, Julian
+Schrittwieser, and Blair Bilodeau for their help, discussions and feedback on this work.
+29
+Concept Discovery and Transfer in AlphaZero
+References
+Achtibat, R., Dreyer, M., Eisenbraun, I., Bosse, S., Wiegand, T., Samek, W., and Lapuschkin, S.
+(2022). From ”where” to ”what”: Towards human-understandable explanations through concept
+relevance propagation.
+Adebayo, J., Gilmer, J., Muelly, M., Goodfellow, I., Hardt, M., and Kim, B. (2018). Sanity checks
+for saliency maps. In Advances in Neural Information Processing Systems, pages 9525–9536.
+Agrawal, A., Verschueren, R., Diamond, S., and Boyd, S. (2018). A rewriting system for convex
+optimization problems. Journal of Control and Decision, 5(1):42–60.
+Alharin, A., Doan, T.-N., and Sartipi, M. (2020). Reinforcement learning interpretation methods:
+A survey. IEEE Access, 8:171058–171077.
+Alisa Melekhina (2014). Interview with gm chuchelov - caruana’s coach. [Online; accessed 1-August-
+2023].
+Alvarez-Melis, D. and Jaakkola, T. S. (2018). Towards robust interpretability with self-explaining
+neural networks. In Advances in Neural Information Processing Systems, pages 7786–7795.
+Annasamy, R. M. and Sycara, K. (2019). Towards better interpretability in deep q-networks. In
+Proceedings of the AAAI conference on artificial intelligence, volume 33, pages 4561–4569.
+Atrey, A., Clary, K., and Jensen, D. (2019). Exploratory not explanatory: Counterfactual analysis
+of saliency maps for deep reinforcement learning. arXiv preprint arXiv:1912.05743.
+Bahadori, M. T. and Heckerman, D. E. (2020). Debiasing concept bottleneck models with instru-
+mental variables. arXiv preprint arXiv:2007.11500.
+Bai, A., Yeh, C.-K., Ravikumar, P., Lin, N. Y. C., and Hsieh, C.-J. (2022). Concept gradient:
+Concept-based interpretation without linear assumption.
+Bastani, O., Pu, Y., and Solar-Lezama, A. (2018). Verifiable reinforcement learning via policy
+extraction. Advances in neural information processing systems, 31.
+Bau, D., Zhou, B., Khosla, A., Oliva, A., and Torralba, A. (2017). Network dissection: Quantifying
+interpretability of deep visual representations. In Proceedings of the IEEE Conference on Computer
+Vision and Pattern Recognition, pages 6541–6549.
+Bilodeau, B., Jaques, N., Koh, P. W., and Kim, B. (2022). Impossibility theorems for feature
+attribution. arXiv:2212.11870.
+Bilodeau, B., Jaques, N., Koh, P. W., and Kim, B. (2022). Impossibility theorems for feature
+attribution. arXiv preprint arXiv:2212.11870.
+Bojun Guo (2023). Syzygy tablebase. [Online; accessed 23-July-2023].
+Bouchacourt, D. and Denoyer, L. (2019). EDUCE: Explaining model Decisions through Unsuper-
+vised Concepts Extraction. arXiv preprint arXiv:1905.11852.
+Brunia, R. and van Wijgerden, C. (2021). Steps Method. Self-published.
+Chen, Z., Bei, Y., and Rudin, C. (2020). Concept whitening for interpretable image recognition.
+Nature Machine Intelligence, 2(12):772–782.
+30
+Concept Discovery and Transfer in AlphaZero
+ChessBase (2021). Chessbase Mega Database. database.chessbase.com.
+Clough, J. R., Oksuz, I., Puyol-Ant´on, E., Ruijsink, B., King, A. P., and Schnabel, J. A. (2019).
+Global and local interpretability for cardiac MRI classification. In International Conference on
+Medical Image Computing and Computer-Assisted Intervention, pages 656–664. Springer.
+Conneau, A., Kruszewski, G., Lample, G., Barrault, L., and Baroni, M. (2018). What you can
+cram into a single vector: Probing sentence embeddings for linguistic properties. arXiv preprint
+arXiv:1805.01070.
+Coppens, Y., Efthymiadis, K., Lenaerts, T., Now´e, A., Miller, T., Weber, R., and Magazzeni, D.
+(2019). Distilling deep reinforcement learning policies in soft decision trees. In Proceedings of the
+IJCAI 2019 workshop on explainable artificial intelligence, pages 1–6.
+Corbit, D., Natarajan, S., and Mosca, F. (2014). Strategic test suite.
+Crabb´e, J. and van der Schaar, M. (2022). Concept activation regions: A generalized framework
+for concept-based explanations. In Koyejo, S., Mohamed, S., Agarwal, A., Belgrave, D., Cho,
+K., and Oh, A., editors, Advances in Neural Information Processing Systems, volume 35, pages
+2590–2607. Curran Associates, Inc.
+Das, D., Chernova, S., and Kim, B. (2023). State2explanation: Concept-based explanations to ben-
+efit agent learning and user understanding. Advances in Neural Information Processing Systems.
+d’Avila Garcez, A., Dutra, A. R. R., and Alonso, E. (2018). Towards symbolic reinforcement learning
+with common sense.
+Dazeley, R., Vamplew, P., and Cruz, F. (2023). Explainable reinforcement learning for broad-xai: a
+conceptual framework and survey. Neural Computing and Applications, pages 1–24.
+DecodeChess (2017). Understanding Chess with Explainable AI. https://decodechess.com/
+about/,.
+Deshmukh, S. V., R, S., Vijay, S., Subramanian, J., and Agarwal, C. (2023). Counterfactual expla-
+nation policies in rl.
+Diamond, S. and Boyd, S. (2016). CVXPY: A Python-embedded modeling language for convex
+optimization. Journal of Machine Learning Research, 17(83):1–5.
+Ding, C. H., Li, T., and Jordan, M. I. (2008). Convex and semi-nonnegative matrix factorizations.
+IEEE transactions on pattern analysis and machine intelligence, 32(1):45–55.
+Doncieux, S., Bredeche, N., Goff, L. L., Girard, B., Coninx, A., Sigaud, O., Khamassi, M., D´ıaz-
+Rodr´ıguez, N., Filliat, D., Hospedales, T., Eiben, A., and Duro, R. (2020). Dream architecture:
+a developmental approach to open-ended learning in robotics.
+Doncieux, S., Filliat, D., D´ıaz-Rodr´ıguez, N., Hospedales, T., Duro, R., Coninx, A., Roijers, D. M.,
+Girard, B., Perrin, N., and Sigaud, O. (2018). Open-ended learning: A conceptual framework
+based on representational redescription. Frontiers in Neurorobotics, 12:59.
+Feng, X., Luo, Y., Wang, Z., Tang, H., Yang, M., Shao, K., Mguni, D., Du, Y., and Wang, J. (2023).
+Chessgpt: Bridging policy learning and language modeling.
+FIDE (2019). Fide handbook c.02. [Online; accessed 13-October-2023].
+31
+Concept Discovery and Transfer in AlphaZero
+Fiekas, N. (2023). python-chess.
+Finkelstein, M., Liu, L., Schlot, N. L., Kolumbus, Y., Parkes, D. C., Rosenshein, J. S., and Keren,
+S. (2022). Explainable reinforcement learning via model transforms.
+Forde, J. Z., Lovering, C., Konidaris, G., Pavlick, E., and Littman, M. L. (2022). Where, when &
+which concepts does AlphaZero learn? Lessons from the game of Hex. In AAAI Workshop on
+Reinforcement Learning in Games, volume 2.
+Gajcin, J. and Dusparic, I. (2022). Reccover: Detecting causal confusion for explainable reinforce-
+ment learning.
+Garnelo, M., Arulkumaran, K., and Shanahan, M. (2016). Towards deep symbolic reinforcement
+learning.
+Ghandeharioun, A., Kim, B., Li, C.-L., Jou, B., Eoff, B., and Picard, R. W. (2021). Dissect:
+Disentangled simultaneous explanations via concept traversals. arXiv preprint arXiv:2105.15164.
+Ghorbani, A., Wexler, J., Zou, J. Y., and Kim, B. (2019). Towards automatic concept-based expla-
+nations. In Advances in Neural Information Processing Systems, pages 9273–9282.
+Glanois, C., Weng, P., Zimmer, M., Li, D., Yang, T., Hao, J., and Liu, W. (2021). A survey on
+interpretable reinforcement learning. arXiv preprint arXiv:2112.13112.
+Goel, V., Weng, J., and Poupart, P. (2018). Unsupervised video object segmentation for deep
+reinforcement learning. Advances in neural information processing systems, 31.
+Gonz´alez-D´ıaz, J. and Palacios-Huerta, I. (2022). Alphazero ideas. Available at SSRN 4140916.
+Goyal, Y., Feder, A., Shalit, U., and Kim, B. (2019). Explaining classifiers with causal concept effect
+(CaCE). arXiv preprint arXiv:1907.07165.
+Graziani, M., Andrearczyk, V., and M¨uller, H. (2018). Regression concept vectors for bidirectional
+explanations in histopathology. In Understanding and Interpreting Machine Learning in Medical
+Image Computing Applications, pages 124–132. Springer.
+Greydanus, S., Koul, A., Dodge, J., and Fern, A. (2018). Visualizing and understanding atari agents.
+In International Conference on Machine Learning, pages 1792–1801. PMLR.
+Gupta, P., Puri, N., Verma, S., Kayastha, D., Deshmukh, S., Krishnamurthy, B., and Singh, S.
+(2020). Explain your move: understanding agent actions using specific and relevant feature attri-
+bution. In International Conference on Learning Representations (ICLR).
+Gurnee, W., Nanda, N., Pauly, M., Harvey, K., Troitskii, D., and Bertsimas, D. (2023). Finding
+neurons in a haystack: Case studies with sparse probing. arXiv preprint arXiv:2305.01610.
+Hansen, C. (2021). Back to Basics: Chess Openings. Russel Enterprises.
+Hazra, R. and De Raedt, L. (2023). Deep explainable relational reinforcement learning: A neuro-
+symbolic approach. arXiv preprint arXiv:2304.08349.
+Heuillet, A., Couthouis, F., and D´ıaz-Rodr´ıguez, N. (2020). Explainability in deep reinforcement
+learning.
+32
+Concept Discovery and Transfer in AlphaZero
+Jaunet, T., Vuillemot, R., and Wolf, C. (2020). Drlviz: Understanding decisions and memory in
+deep reinforcement learning. In Computer Graphics Forum, volume 39, pages 49–61. Wiley Online
+Library.
+Jhamtani, H., Gangal, V., Hovy, E., Neubig, G., and Berg-Kirkpatrick, T. (2018). Learning to gen-
+erate move-by-move commentary for chess games from large-scale social forum data. In The 56th
+Annual Meeting of the Association for Computational Linguistics (ACL), Melbourne, Australia.
+Jia, Y., McDermid, J., Lawton, T., and Habli, I. (2022). The role of explainability in assuring
+safety of machine learning in healthcare. IEEE Transactions on Emerging Topics in Computing,
+10(4):1746–1760.
+Kerner, Y. (1995). Case-based evaluation in computer chess. In Haton, J.-P., Keane, M., and
+Manago, M., editors, Advances in Case-Based Reasoning, pages 240–254, Berlin, Heidelberg.
+Springer Berlin Heidelberg.
+Kim, B. (2022). Beyond interpretability: developing a language to shape our relationships with ai.
+Kim, B., Wattenberg, M., Gilmer, J., Cai, C., Wexler, J., Viegas, F., et al. (2018). Interpretability
+beyond feature attribution: Quantitative testing with concept activation vectors (TCAV). In
+International Conference on Machine Learning, pages 2668–2677. PMLR.
+King, D. (2000). How to Win at Chess. Everyman Chess.
+Kingma, D. P. and Ba, J. (2014). Adam: A method for stochastic optimization. arXiv preprint
+arXiv:1412.6980.
+Koh, P. W. and Liang, P. (2017). Understanding black-box predictions via influence functions. In
+International conference on machine learning, pages 1885–1894. PMLR.
+Koh, P. W., Nguyen, T., Tang, Y. S., Mussmann, S., Pierson, E., Kim, B., and Liang, P. (2020).
+Concept bottleneck models. arXiv preprint arXiv:2007.04612.
+Koul, A., Greydanus, S., and Fern, A. (2018). Learning finite state representations of recurrent
+policy networks. arXiv preprint arXiv:1811.12530.
+Krajna, A., Brcic, M., Lipic, T., and Doncevic, J. (2022). Explainability in reinforcement learning:
+perspective and position.
+Lan, L.-C., Zhang, H., Wu, T.-R., Tsai, M.-Y., Wu, I.-C., and Hsieh, C.-J. (2022). Are alphazero-like
+agents robust to adversarial perturbations?
+LCZero Development Community (2018). Leela Chess Zero. lczero.org. Accessed: 20 November
+2019.
+Lesort, T., Seurin, M., Li, X., D´ıaz-Rodr´ıguez, N., and Filliat, D. (2019). Deep unsupervised state
+representation learning with robotic priors: a robustness analysis. In 2019 International Joint
+Conference on Neural Networks (IJCNN), pages 1–8.
+Li, Y., Sycara, K., and Iyer, R. (2018). Object-sensitive deep reinforcement learning. arXiv preprint
+arXiv:1809.06064.
+LiChess (2023). Encyclopedia of chess openings. [Online; accessed 1-May-2023].
+33
+Concept Discovery and Transfer in AlphaZero
+Liu, G., Schulte, O., Zhu, W., and Li, Q. (2019). Toward interpretable deep reinforcement learning
+with linear model u-trees. In Machine Learning and Knowledge Discovery in Databases: European
+Conference, ECML PKDD 2018, Dublin, Ireland, September 10–14, 2018, Proceedings, Part II
+18, pages 414–429. Springer.
+Lundberg, S. M. and Lee, S.-I. (2017). A unified approach to interpreting model predictions. In
+Advances in Neural Information Processing Systems, volume 30.
+Madumal, P., Miller, T., Sonenberg, L., and Vetere, F. (2020). Distal explanations for explainable
+reinforcement learning agents. arXiv preprint arXiv:2001.10284.
+Mahinpei, A., Clark, J., Lage, I., Doshi-Velez, F., and Pan, W. (2021). Promises and pitfalls of
+black-box concept learning models. CoRR, abs/2106.13314.
+McGrath, T., Kapishnikov, A., Tomaˇsev, N., Pearce, A., Hassabis, D., Kim, B., Paquet,
+U., and Kramnik, V. (2021). Acquisition of chess knowledge in alphazero. arXiv preprint
+arXiv:2111.09259.
+McGrath, T., Kapishnikov, A., Tomaˇsev, N., Pearce, A., Wattenberg, M., Hassabis, D., Kim, B.,
+Paquet, U., and Kramnik, V. (2022). Acquisition of chess knowledge in alphazero. Proceedings of
+the National Academy of Sciences, 119(47):e2206625119.
+Meinshausen, N. and B¨uhlmann, P. (2006). High-dimensional graphs and variable selection with the
+lasso.
+Milani, S., Topin, N., Veloso, M., and Fang, F. (2022). A survey of explainable reinforcement
+learning. arXiv preprint arXiv:2202.08434.
+Mincu, D., Loreaux, E., Hou, S., Baur, S., Protsyuk, I., Seneviratne, M., Mottram, A., Tomasev, N.,
+Karthikesalingam, A., and Schrouff, J. (2021). Concept-based model explanations for electronic
+health records. In Proceedings of the Conference on Health, Inference, and Learning, pages 36–46.
+Mundhenk, T. N., Chen, B. Y., and Friedland, G. (2020). Efficient saliency maps for explainable ai.
+Nanda, N. (2023). Actually, othello-gpt has a linear emergent world model.
+Nie, W., Zhang, Y., and Patel, A. (2018). A theoretical explanation for perplexing behaviors of
+backpropagation-based visualizations. CoRR.
+Olson, M. L., Neal, L., Li, F., and Wong, W.-K. (2019). Counterfactual states for atari agents via
+generative deep learning. arXiv preprint arXiv:1909.12969.
+Omidshafiei, S., Kapishnikov, A., Assogba, Y., Dixon, L., and Kim, B. (2022). Beyond rewards: a
+hierarchical perspective on offline multiagent behavioral analysis. Advances in Neural Information
+Processing Systems, 35:3444–3460.
+P´alsson, A. and Bj¨ornsson, Y. (2023). Unveiling concepts learned by a world-class chess-playing
+agent. In International Joint Conference on Artificial Intelligence.
+Raffin, A., Hill, A., Traor´e, R., Lesort, T., D´ıaz-Rodr´ıguez, N., and Filliat, D. (2018). S-rl toolbox:
+Environments, datasets and evaluation metrics for state representation learning.
+34
+Concept Discovery and Transfer in AlphaZero
+Raffin, A., Hill, A., Traor´e, R., Lesort, T., D´ıaz-Rodr´ıguez, N., and Filliat, D. (2019). Decoupling
+feature extraction from policy learning: assessing benefits of state representation learning in goal
+based robotics.
+Ramaswamy, V. V., Kim, S. S. Y., Fong, R., and Russakovsky, O. (2023). Overlooked factors
+in concept-based explanations: Dataset choice, concept learnability, and human capability. In
+Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR),
+pages 10932–10941.
+Ribeiro, M. T., Singh, S., and Guestrin, C. (2016). Why should I trust you?: Explaining the
+predictions of any classifier. In Proceedings of the 22nd ACM SIGKDD International Conference
+on Knowledge Discovery and Data Mining, pages 1135–1144. ACM.
+Robinson, P. J. (1974). Fitting equations to data: Computer analysis of multifactor data for scientists
+and engineers. JMR, Journal of Marketing Research (pre-1986), 11(000003):346.
+Roth, A. M., Topin, N., Jamshidi, P., and Veloso, M. (2019). Conservative q-improvement: Rein-
+forcement learning for an interpretable decision-tree policy. arXiv preprint arXiv:1907.01180.
+Rupprecht, C., Ibrahim, C., and Pal, C. J. (2019). Finding and visualizing weaknesses of deep
+reinforcement learning agents. arXiv preprint arXiv:1904.01318.
+Sadler, M. and Regan, N. (2019). Game Changer: AlphaZero’s Groundbreaking Chess Strategies and
+the Promise of AI. New In Chess.
+Schrittwieser, J., Antonoglou, I., Hubert, T., Simonyan, K., Sifre, L., Schmitt, S., Guez, A., Lock-
+hart, E., Hassabis, D., Graepel, T., Lillicrap, T., and Silver, D. (2019). Mastering Atari, Go, chess
+and shogi by planning with a learned model.
+Schwalbe, G. and Schels, M. (2020). Concept enforcement and modularization as methods for the
+iso 26262 safety argumentation of neural networks. University of Bamberg.
+Selvaraju, R. R., Cogswell, M., Das, A., Vedantam, R., Parikh, D., and Batra, D. (2019). Grad-cam:
+Visual explanations from deep networks via gradient-based localization. International Journal of
+Computer Vision, 128(2):336–359.
+Silver, D., Hubert, T., Schrittwieser, J., Antonoglou, I., Lai, M., Guez, A., Lanctot, M., Sifre, L.,
+Kumaran, D., Graepel, T., et al. (2017). Mastering chess and shogi by self-play with a general
+reinforcement learning algorithm. arXiv preprint arXiv:1712.01815.
+Silver, D., Hubert, T., Schrittwieser, J., Antonoglou, I., Lai, M., Guez, A., Lanctot, M., Sifre,
+L., Kumaran, D., Graepel, T., Lillicrap, T., Simonyan, K., and Hassabis, D. (2018). A general
+reinforcement learning algorithm that masters chess, shogi, and Go through self-play. Science,
+362(6419):1140–1144.
+Snee, R. D. (1973). Some aspects of nonorthogonal data analysis: Part i. developing prediction
+equations. Journal of Quality Technology, 5(2):67–79.
+Snee, R. D. and Marquardt, D. W. (1984). Comment: Collinearity diagnostics depend on the domain
+of prediction, the model, and the data. The American Statistician, 38(2):83–87.
+Soni, R., Shah, N., Seng, C. T., and Moore, J. D. (2020). Adversarial tcav–robust and effective
+interpretation of intermediate layers in neural networks. arXiv preprint arXiv:2002.03549.
+35
+Concept Discovery and Transfer in AlphaZero
+Sprague, C., Wendoloski, E. B., and Guch, I. (2019). Interpretable AI for deep learning-based
+meteorological applications. In American Meteorological Society Annual Meeting.
+Sreedharan, S., Soni, U., Verma, M., Srivastava, S., and Kambhampati, S. (2020a). Bridging the gap:
+Providing post-hoc symbolic explanations for sequential decision-making problems with black box
+simulators. arXiv preprint arXiv:2002.01080.
+Sreedharan, S., Srivastava, S., and Kambhampati, S. (2020b). Tldr: Policy summarization for
+factored ssp problems using temporal abstractions. In Proceedings of the International Conference
+on Automated Planning and Scheduling, volume 30, pages 272–280.
+Stockfish Community (2018). Stockfish Chess. https://stockfishchess.org/. Accessed: 23 July
+2023.
+Sundararajan, M., Taly, A., and Yan, Q. (2017). Axiomatic attribution for deep networks. In
+Proceedings of the 34th International Conference on Machine Learning - Volume 70, pages 3319–
+3328.
+Tenney, I., Das, D., and Pavlick, E. (2019). Bert rediscovers the classical nlp pipeline. arXiv preprint
+arXiv:1905.05950.
+Tibshirani, R. (1996). Regression shrinkage and selection via the lasso. Journal of the Royal Statis-
+tical Society: Series B (Methodological), 58(1):267–288.
+Tomaˇsev, N., Paquet, U., Hassabis, D., and Kramnik, V. (2020). Assessing game balance with
+AlphaZero: Exploring alternative rule sets in chess. arXiv preprint arXiv:2009.04374.
+Tomaˇsev, N., Paquet, U., Hassabis, D., and Kramnik, V. (2022). Reimagining chess with AlphaZero.
+Commun. ACM, 65(2):60–66.
+Tomlin, N., He, A., and Klein, D. (2022). Understanding game-playing agents with natural language
+annotations. arXiv preprint arXiv:2204.07531.
+Topin, N., Milani, S., Fang, F., and Veloso, M. (2021). Iterative bounding mdps: Learning in-
+terpretable policies via non-interpretable methods. In Proceedings of the AAAI Conference on
+Artificial Intelligence, volume 35, pages 9923–9931.
+Traor´e, R., Caselles-Dupr´e, H., Lesort, T., Sun, T., Cai, G., D´ıaz-Rodr´ıguez, N., and Filliat, D.
+(2019). Discorl: Continual reinforcement learning via policy distillation.
+Vasic, M., Petrovic, A., Wang, K., Nikolic, M., Singh, R., and Khurshid, S. (2019). Mo¨et: Inter-
+pretable and verifiable reinforcement learning via mixture of expert trees. Open Review.
+Vouros, G. A. (2022). Explainable deep reinforcement learning: state of the art and challenges.
+ACM Computing Surveys, 55(5):1–39.
+Wang, Z., Schaul, T., Hessel, M., Hasselt, H., Lanctot, M., and Freitas, N. (2016). Dueling network
+architectures for deep reinforcement learning. In International conference on machine learning,
+pages 1995–2003. PMLR.
+Wikipedia contributors (2023a). Chess rating system. [Online; accessed 23-July-2023].
+Wikipedia contributors (2023b). Chess strategy. [Online; accessed 13-October-2023].
+36
+Concept Discovery and Transfer in AlphaZero
+Wikipedia contributors (2023c). Chess tactic. [Online; accessed 13-October-2023].
+Wu, Z., D’Oosterlinck, K., Geiger, A., Zur, A., and Potts, C. (2023). Causal proxy models for
+concept-based model explanations. In International Conference on Machine Learning, pages
+37313–37334. PMLR.
+Yang, Q., Wang, H., Tong, M., Shi, W., Huang, G., and Song, S. (2023). Leveraging re-
+ward consistency for interpretable feature discovery in reinforcement learning. arXiv preprint
+arXiv:2309.01458.
+Yeche, H., Harrison, J., and Berthier, T. (2019). Ubs: A dimension-agnostic metric for concept
+vector interpretability applied to radiomics. In Interpretability of Machine Intelligence in Medical
+Image Computing and Multimodal Learning for Clinical Decision Support, pages 12–20. Springer.
+Yeh, C.-K., Kim, B., Arik, S., Li, C.-L., Pfister, T., and Ravikumar, P. (2020). On completeness-
+aware concept-based explanations in deep neural networks. Advances in Neural Information Pro-
+cessing Systems, 33:20554–20565.
+Zahavy, T., Ben-Zrihem, N., and Mannor, S. (2016). Graying the black box: Understanding dqns.
+In International conference on machine learning, pages 1899–1908. PMLR.
+Zahavy, T., Veeriah, V., Hou, S., Waugh, K., Lai, M., Leurent, E., Tomasev, N., Schut, L., Hassabis,
+D., and Singh, S. (2023). Diversifying ai: Towards creative chess with alphazero.
+Zambaldi, V., Raposo, D., Santoro, A., Bapst, V., Li, Y., Babuschkin, I., Tuyls, K., Reichert, D.,
+Lillicrap, T., Lockhart, E., Shanahan, M., Langston, V., Pascanu, R., Botvinick, M., Vinyals, O.,
+and Battaglia, P. (2018). Relational deep reinforcement learning.
+Zrihem, N. B., Zahavy, T., and Mannor, S. (2016). Visualizing dynamics: from t-sne to semi-mdps.
+arXiv preprint arXiv:1606.07112.
+37
+Concept Discovery and Transfer in AlphaZero
+8 Appendix
+8.1 Human experiments: more concept puzzle examples
+In this section, we provide more examples of concept puzzles.
+Additional concept example: positive knowledge transfer
+On a high level, this concept appears to be intrinsically related to centre control and improving
+piece activity. However, a more detailed analysis unveils a nuanced dimension to this concept,
+as AZ leverages unconventional manoeuvres to achieve these goals. The grandmaster improved
+performance by +2/4 between Phases 1 and 3, suggesting that this concept was not part of their
+existing knowledge and is human-learnable.
+Figure 16: Concept Puzzle 1: Black is to move.
+AZ’s calculations: 5...Bf5 (5...Bh5 6.Bb2 Nd7 7.cxd5 cxd5 8.Nc3 a6 9.Rc1 Ngf6 10.g4
+Bg6 11.Nh4 Be4 12.Nxe4 Nxe4 13.Nf3) 6.Nc3 h6 7.Bb2 Nf6 8.d4 Bb4 9.a3 Bxc3+ 10.Bxc3
+Ne4 11.Rc1 Nxc3 12.Rxc3 Qe7 13.Qc1 O-O 14.Be2 Nd7 Approximately equal
+Figure 16 shows a concept puzzle that was shown in Phase 1. Here, AZ plays the move 5...Bf5
+to control the square e4. The grandmaster chose 5...Bh5 while also considering the moves 5...Bxf3
+and 5...Qf6. After seeing the solution, the grandmaster commented
+“5...Bh5 line looks quite natural ... [however, AZ’s move] 5... Bf5 with the concept
+in mind is very interesting as after 8.d4 [ the continuation for Black of] Nbd7-Bd6 is
+more natural but Bb4 is something new. I was curious about the idea after 11.Bb2
+Nd7 12. Bd3 where h5!? was probably the point.”
+We explore the question posed by the grandmaster – what happens after 11.Bb2? The ideas is
+5...Bf5 6.Nc3 h6 7.Bb2 Nf6 8.d4 Bb4 9.a3 Bxc3+ 10.Bxc3 Ne4 11.Bb2 Nbd7 12.Bd3
+h5 13.0-0 g5!
+38
+Concept Discovery and Transfer in AlphaZero
+Figure 17: Digging Deeper into the Concept in Figure 16. In both positions, White is to play.
+This resulting chess position is shown on the left of Figure 17. If White tries to castle kingside
+with 13.Qd2 instead of 13.0-0, Black can pursue a king-side pawn advance:
+13.Qc2 Rh6 14.0-0-0 b5!?.
+The resulting chess position is shown in the right chess position in Figure 17. Both continuations are
+unorthodox; conventional human-designed chess principles emphasise completing piece development,
+securing the king’s safety and maintaining the bishop pair over trading it for a knight, as outlined
+in King (2000). However, AZ deviates from these principles favouring a continuation that prioritises
+a strong control of the centre, space, and piece activity.
+Figure 18: Concept Puzzle 2: White is to play.
+39
+Concept Discovery and Transfer in AlphaZero
+Another puzzle from the same concept is shown in Figure 18, given in Phase 3. Here, the
+grandmaster found the best continuation according to AZ: 10.Ndf4 threatening d5. The ideas are
+10...a6 11.Qa4
+10...Bd7 11.Bc4 gaining control over the square e6
+10...d5? 11.Qb3 and the pawn on d5 is lost
+10...Bf6 Black’s best option 11.Bxf6 exf6 (12.d5? a6 13.Qa4 then Black has
+the intermediate move 13...Re4!) 12.Ng1 a6 13.Ba4 Bd7 14.Nge2
+The knight manoeuvres 10.Ndf4 and 12.Ng1 are against the common rules which advocate for
+finishing piece development and bringing the king to safety, above further improving a developed
+piece (King, 2000; Brunia and van Wijgerden, 2021; Hansen, 2021). As in the previous puzzle, AZ
+prioritises controlling the centre and piece activity.
+The grandmaster missed the idea 12.Ng1, although did appreciate it remarking that “Ng1 [is]
+quite nice actually, [knight] on h3 is gone, and then we probably go for h4 at some point.”
+Informative puzzles
+In some puzzles, we observe informative manoeuvres from AZ. We provide a few examples here.
+Figure 19: Queen Manoeuvre. White is to move.
+AZ’s calculations: 37.Qc1 Kg7 (37...Rb5 38.a4 Rb4 39.Ka2; 37...Qe5 38.Qc4 Be6
+39.Nxe6+ fxe6 40.Qxc6) 38.Re1 Qe5 39.Rc2 Rb4 40.Ba4 Qd6 41.a3 Rd4 42.e5 Qd5
+43.Bxc6 Qxc6 44.Nb3 White is better
+In the chess position in Figure 19, AZ plays Qc1 with the idea of manoeuvring it to c4. Most
+human chess players would find this idea unconventional, as White’s pieces seem to be active on the
+kingside. However, there is no way to break through Black’s position. AZ’s idea is the only way to
+maintain an advantage. The plan is to re-position the pieces to the queenside, with ideas like Re1,
+Ba4 and e5.
+40
+Concept Discovery and Transfer in AlphaZero
+When analysing this position (and only spending a fixed amount of time), the grandmaster
+misted the idea and opted for Rxh5, which was the only way for White to equalise according to
+the grandmaster. We speculate that the difference between AZ and humans is because AZ is more
+flexible in changing its plan. In this position, humans are likely primed to continue playing on the
+kingside.
+Figure 20: Positional Tactics. White is to move in both positions.
+AZ’s calculations (left): 21.Nc5 dxc5 (21...Bc8 22.N5a4 Be6 (22...c5 23.Bxf6 Bxf6
+24.a3 Ra6 25.f4) (22...f4 23.Nb6 Rb8 24.Nxc8 Rbxc8 25.a3 Na6 26.e3) 23.a3 Na6
+24.c5 dxc5 25.Nxc5 Nxc5 26.Bxc5) 22.Bxf6 Bxf6 23.Rxd7 Bd4+ 24.Kh1 f4 (24...Qe8
+25.Rb7 Rf7 26.f4 Qc8 27.Rb6 Qd8 28.Na4) 25.Ne4 White is slightly better
+AZ’s calculations (right): 18.Rad1 Rbe8 (18...b5 19.c5 Rbe8 20.Ba3 Nd5 21.Rfe1 b4
+22.Bxb4 Nxb4 23.Qxb4) 19.Nf3 Bxb2 20.Qxb2 Nc6 21.Rfe1 h6 22.Qc3 Re7 23.b4 Rfe8
+24.a4 White is better
+The puzzles in Figure 20 correspond to the same concept. In both positions, AZ uses tactics to
+obtain a positional advantage by maintaining a space advantage. In the left puzzle, the best move
+is 21.Nc5, which stops Black from advancing their c5 pawn to control the center. The tactic behind
+the idea is 21.Nc5 dxc5 22.Bxf6 Bxf6 23.Rxd7.
+In the puzzle on the right of Figure 20, Black plays 18.Rad1 which is prophylactic against
+18...b5 as White has tactic 19.c5 dxc5 20.Nc6. Both of these continuations were found by the
+grandmaster, who appreciated the importance of Nc5. The grandmaster explained that they took a
+long time to analyse this position as they found it complicated. While recognising Black’s threat of
+c5 (followed by Bc6 or Nc6), they first explored several other options, including moves such as a3, c5,
+Bf2 or Na4. However, after exploring other moves, they found Nc5. The grandmaster commented
+that the idea was very strong and ’by far the best move’.
+In this puzzle, the grandmaster opted for the tactical move Bxh7 but also considered quieter
+moves such as Re3, Be4 or Be1. When analysing this position, they commented
+41
+Concept Discovery and Transfer in AlphaZero
+“This is tricky, if White decides to protect the pawn, it’s clearly better due to the
+weakness in Black’s structure, but somehow getting addicted to more forced attacking
+lines. Bxh7 is hard to figure out, maybe Kxh7 [followed by] Qh5-Qf7 then Rd3, Bxg2 ... [I]
+didn’t calculate until clear much better position, but thought even with some play, h-file
+the long problem, maybe certain chances [to win].”
+However, this sequence ends in a draw, and AZ instead opts for f3, maintaining the advantage for
+White. When reading AZ’s analysis, the grandmaster commented:
+“Wow, it’s a completely positional play. Well, my decision to [sacrifice] is too emotional.
+To be honest, this choice f3 ... [makes] sense as Black does not have any breakthrough
+idea, so if White successful [in] controlling both c5 and e5 square then its clearly much
+better. [My conclusion is] technically strong but again within [the] human perspective.”
+Here, we see a difference in style between humans and AZ. AZ opts for a slower, longer-dominance
+play in chess positions where grandmasters tend to consider more forcing sequences.
+Human vs AI Play: AZ opts for less forced lines than humans
+Figure 21: White is to move.
+AZ’s calculations: 18.f3 (18.Bf1 Ng6 (18...Nf5 19.c4 g6 20.cxb5 axb5 21.Bxb5 h5
+22.Qh3 Rxa2 23.Bxe8 Qxe8) 19.Bd3 Nh4 (19...Bh4 20.Bxg6 hxg6 21.Rd3) 20.f3)
+18...Ng6 19.Bc5 Bh4 20.Bxg6 hxg6 21.g3 White is better
+Difficult or non-instructive puzzles
+There may exist concepts that are intrinsically hard to understand and learn for human chess
+players due to differences in ways of abstract thinking, overall capabilities, and their computational
+42
+Concept Discovery and Transfer in AlphaZero
+Figure 22: AZ takes on more risk than humans due to computational capacity. White is to move.
+AZ’s calculations: 31.Qa1 f4 (31...Qe7 32.Re8 Qf6 33.Qxf6 Rxf6 34.Rd8 Ne5 35.Ne8)
+(31...h4 32.Re8 f4 33.exf4 gxf4 34.Bxe4 Nxe4 35.Rxe4 Qf5 36.Qe1 Ne5 37.Qe2 hxg3
+38.hxg3 fxg3 39.fxg3) 32.exf4 gxf4 33.Ne6 Nxe6 34.Bh3 Qb5 35.dxe6 Rg7 36.Ra5 White
+is slightly better
+budgets. The example in Figure 22 highlights that humans and AI have different computational
+capacity, allowing AZ to make moves that appear risky to humans.
+In the puzzle in Figure 22, AZ plays Qa1 to activate the queen. This move requires calculating
+carefully to ensure that Black has no counterplay due to an attack on the kingside. As such, humans
+may perceive this move as risky, and it was not chosen by the grandmaster. When seeing AZ’s
+calculations, they remarked
+“I would be really worrie[d] to keep the queens on the board because of the threat with
+f4 but AZ has a tactical solution. 33.Ne6 Nxe6 [34.]Bh3 is a very nice idea which
+is quite hard to spot. Black should probably stay still and try to hold with 31...h4
+[32].Re8 Re7.”
+Here, we see that humans are more risk-averse than AZ. This is logical, given that AZ has a much
+larger computational capacity and can calculate more/deeper than humans can to more accurately
+assess the chess position (and thereby take on less risk).
+Differences in motivation in human and AI play
+The next example shows that AZ and humans play chess with different motivations. AZ forces the
+draw with g4. Upon seeing AZ’s calculations, the grandmaster commented:
+“... this is a very clear and important theme to understand. So, g4, the move it proposes,
+43
+Concept Discovery and Transfer in AlphaZero
+Figure 23: AZ simplifies the chess position for the draw whereas humans would continue to try to
+win. Black is to move.
+AZ’s calculations: 58...g4 59.hxg4 (59.Qc7 gxh3 60.Kxh3 Qc3+) 59...Qxg4 60.Qc5 Qh4+
+61.Kg1 Qe1+ 62.Kh2 Qc3 (62...Qh4+) Draw
+in a practical sense it’s a very big move, because you see, in such situations, the engine
+already knows the final result. For engine it doesn’t matter which move it plays because
+it calculated it’s a draw, but g4 is basically forcing it. After g4 Black has no winning
+chances, but otherwise I have a feeling that after Black plays let’s say Qd2, it’s not ...
+easy practically for White to make the draw. For an engine it’s ok, but practically no
+one would play it because g4 is basically offering a draw - and with other moves Black is
+running zero risk, yet has practical chances to win the game if White makes a mistake.
+An engine doesn’t understand the concept of practical play - while this is a draw, it’s not
+an easy draw for White. g4 is one of many moves leading to a draw, but in a practical
+sense the worst one as it gives Black zero chances to win. So that is my understanding,
+that it’s not the objective best move. Practically definitely a wrong move.”
+This underscores a fundamental difference between AZ’s playing style and human’s playing
+style. AZ was trained to obtain the expected outcome without an explicit term in the loss function,
+encouraging it to win. The incentive to find the best move comes from the exploration and move
+selection criteria in MCTS. Further, AZ assumes an equally strong opponent. For AZ, there is no
+difference between different equalising moves, even if one move requires a much more precise sequence
+of moves to equalise. In contrast, humans assume that their opponent may make suboptimal moves.
+As human chess players play competitively (i.e., their goal is to maximise the outcome), they will try
+to leverage these chances. This example highlights how the difference in objectives and assumptions
+may lead to different behaviour of AZ and humans when playing chess.
+44
+Concept Discovery and Transfer in AlphaZero
+Shortcomings of method for generating prototypes
+In this puzzle, AZ chooses Rd1 whereas the grandmaster wanted to play Re1 or Ke1. When seeing
+AZ’s calculations, the grandmaster commented:
+“Drawing position? At first trying to find winning moves for White, but really didn’t
+see any plan to make improvements. In the meantime, considering the possibility for
+Black to push h pawn to h3, maybe tiny chances, its better to plan Ke1-Qf1-Qf3 at the
+beginning, or moving the rook to e1 with the idea Re7, forcing ... Ra1 check then White
+rook retreat to e1, ... [draw by] repetition.”
+Figure 24: White is to move
+AZ’s calculations:
+65.Rd1 Rh4 (65...Rac2 66.Rb1 Rh4 67.Ra1 Rxf4+ 68.Ke1 Rg4 69.Qa7 Kg7) 66.Ke1
+(66.Rb1 Rxf4+ 67.Ke1 Re4+ 68.Kd1 Rf4 69.Qh1 Rff2) 66...Rhh2 67.Rc1 Rag2 68.Qf1 h5
+69.Rc7 Kg7 Draw
+This puzzle can be seen as a shortcoming of our method for finding prototypes. We only filter
+positions based on the criteria described in §8.8; however, this position does not fall under one of
+our categories. This puzzle is not informative for humans as there are many other viable options.
+As such, it is more difficult to understand the concept from the sequence of moves.
+45
+Concept Discovery and Transfer in AlphaZero
+8.2 Background: AZ policy value network
+For a complete description of AZ, see Schrittwieser et al. (2019) or McGrath et al. (2022). Here,
+we provide a brief description. AZ has two main components: a policy value network and MCTS.
+Below, we describe the policy-value network.
+For a given input (consisting of a chess position and metadata), the network outputs a policy and
+value estimate. As described in McGrath et al. (2022), the main ‘body’ of the network has a ResNet
+backbone. The body consists of 19 residual blocks. Each block contains two convolutional layers,
+followed by a skip connection. Let zl denote the post-activation latent representation corresponding
+to block l:
+zl = ReLU(zl−1 + gl(zl−1)), (10)
+where gl(·) is the composition of two convolution layers.
+In the main body of the text, we refer to layers using integers. For the main body of the
+network, these integers denote the ResNet block. In the value head, we have three layers, which we
+will refer to as layers 20, 21 and 22 (from the body to value output). In the policy head, we have
+two layers, which we refer to as layers 23 and 24 (from body to policy output).
+Figure 25: Policy Value Network in AZ, adapted from McGrath et al. (2021).
+tanh
+layer 22
+linear layer to scalar
+flatten; softmax
+layer 21
+dim = 256
+linear layer; ReLU
+C = 73 layer 24
+1x1 conv + biases
+flatten
+C = 256
+C = 1
+H = 8
+layer 20
+W = 8
+W = 8
+layer 23
+1x1 conv; ReLU
+1x1 conv; ReLU
+activations z19
+C = 256
+layer 19: ResNet block 19
+3x3 conv; ReLU; 3x3 conv; ReLU
+value head v
+policy head p
+H = 8
+add; ReLU
+activations z1
+C = 256
+3x3 conv; ReLU; 3x3 conv; ReLU
+activations z0
+input
+C = 256
+3x3 conv; ReLU
+C = 14h+ 7
+layer 1: ResNet block 1
+add; ReLU
+H = 8 layer 0: convolution to 256 channels
+input
+H = 8
+W = 8
+46
+Concept Discovery and Transfer in AlphaZero
+8.3 Background: how humans and AZ play chess
+In this section, we provide further intuition on how humans play chess, and how this relates to AZ’s
+system. This section provides context as to why concepts should explain the policy value network
+and MCTS to provide a holistic view of chess.
+Figure 26: Simplified Summary of How Humans Play Chess
+Figure 26 shows a simplified summary of how human chess players analyse a chess position.
+They generally ask the following questions:
+1. What are the critical aspects of this chess position? E.g., on which side of the chess board do I
+have more space? How do I want to develop my pieces? What are my opponent’s weaknesses?
+2. Based on step 1, a chess player will find a couple candidate moves – actions they could play
+in the chess position.
+3. For each move, they may calculate a likely continuation – i.e., what is the likely sequence of
+moves to follow?
+This process loops until the player has considered all candidate moves, calculated the relevant move
+sequences, and determined the optimal trajectory.8 To play well, chess players must understand
+the important features of a chess position and calculate move sequences to understand the cor-
+rect evaluation of the chess position. However, there are several different types of chess positions
+(e.g., endgames or attacking chess positions) where principles alone are insufficient to determine the
+optimal continuation, and calculation is necessary.
+AZ uses a similar approach. In a given chess position, AZ extracts features using the layers in
+the policy-value network and outputs a policy and value estimate. The policy weighs the different
+possible actions, and the moves with the most probability mass can be interpreted as the candidate
+moves. Next, the policy is passed on as an input to MCTS, a search algorithm that calculates the
+optimal move. By drawing parallels between AZ’s system and how humans play chess, we highlight
+8This is a simplified model - in practice, other factors such as time are important.
+47
+Concept Discovery and Transfer in AlphaZero
+Figure 27: Simplified Summary of How AZ Plays Chess
+the importance of each component of AZ. This motivates our method’s design, which incorporates
+all components of AZ.
+8.4 Further details: convex optimisation formulation for concepts
+This section provides further details on our convex optimisation framework to find concepts. Sub-
+section 8.4.1 describes how we set the dynamic concept hyperparameters. §8.4.3 explains how the
+convex optimisation formulations were implemented for the different datasets.
+8.4.1 Dynamic concept hyperparameters
+As AZ learnt to play chess through self-play, the latent representations alternates between the
+player’s and the opponent’s perspective within a rollout. For concepts, we may want to find a
+concept that influences a single player or both players. Therefore, we consider two different ways
+of using rollouts. For a rollout {zt}T
+t=0, we use every other latent representation, i.e., {z2t}floor(T/2)
+t=0 ,
+to find concepts for a single player (i.e., for the player to move, or their opponent). These concepts
+are referred to as ‘single’. We use every latent representation to find concepts for both players, i.e.
+{zt}T
+t=0. These concepts will be referred to as ‘both’. For the rollout depth used in our dynamic
+concept formulations, we consider T = 5 and T = 10. For the subpar variations, we required AZ
+to estimate a minimum value difference of 0.20 and/or a visit count difference of 10% (of the most
+visited move).
+8.4.2 Datasets
+We use labelled and unlabelled datasets to construct concept constraints for the convex optimisation
+formulation. We use a different convex optimisation formulation for each concept we want to discover.
+Therefore, for each concept, we need a set of chess positions X+ that contains a concept. We
+leverage educational resources designed to teach humans chess, which contains themed chess puzzles:
+positions designed to encapsulate single important concepts and test the degree to which a chess
+player can deploy them in realistic situations. We go beyond chess puzzles, delving into chess
+positions arising from different openings and searching for AZ-specific concepts to find new ones.
+48
+Concept Discovery and Transfer in AlphaZero
+Factors in datasets. The datasets we use vary in the following ways:
+• Concept type e.g., the concepts can be strategic or tactical (see Wikipedia contributors
+(2023b) and Wikipedia contributors (2023c) for a further explanation on strategy and tactics),
+or correspond to different periods of the game (opening/middle game/endgame).
+• Degree of human knowledge some datasets contain human games while others contain
+AZ’s games. The degree of human knowledge (or style of play) may vary across the datasets.
+• Complexity some concepts are elementary (i.e., can be learned by beginner-level chess play-
+ers), whereas others are highly complex (i.e., can only be understood by top-level grandmas-
+ters).
+Below, we briefly describe the different data sets used
+1. Piece dataset We construct a labelled dataset that contains paired chess positions that either
+contain or do not contain a chess piece. These simple concepts indicate the presence of a piece
+- queen, rook, bishop, knight, or pawn. We exclude the concept of ‘king’ as this piece is always
+present in a chess game.
+2. Stockfish dataset We construct a labelled dataset for each concept in the Stockfish en-
+gine (Stockfish Community, 2018). Each dataset contains two sets of chess positions - with
+and without the concept. Humans use Stockfish concepts in chess position evaluation (such as
+piece placement, open files, etc.)
+3. STS puzzles dataset This is a labelled dataset containing 15 different categories (see Corbit
+et al. (2014) for further details). These puzzles capture different types of strategic themes.
+4. Chess openings (e.g., concepts in Gr¨unfeld vs. Najdorf vs. Queens Gambit) Openings
+(i.e., the first couple of moves) determine the pawn structure that acts as the backbone of a
+chess position – it determines crucial aspects of the game, such as optimal piece placement,
+square weaknesses and strengths, and more generally, plans. We use the Encyclopedia of Chess
+Openings (ECO) to create a set of labelled chess opening positions (LiChess, 2023). For each
+chess position, we use AZ’s MCTS rollouts to construct sequences of the opening moves.
+5. AZ self-play games We construct an unlabelled dataset. We sample 30,000 chess positions
+from AZ’s games. To ensure that the chess positions we analyze contain complex concepts,
+we only select chess positions where two versions of AZ at different points in training select a
+different move. These versions differ by 75 Elo points.
+Table 5 briefly summarises the different datasets.
+49
+Concept Discovery and Transfer in AlphaZero
+Table 5: Datasets Summaries: from concepts more known to hu-
+mans (top rows) to AZ (bottom rows)
+Name Concept Type Type of Complexity
+Strategic vs. Tactical Game Phase Knowledge
+Piece N/A All Human Low
+Stockfish Both All Human Varies
+STS S Middle/End Human Medium
+Opening S Begin Human/AZ Varies
+AZ Both All AZ High
+The human crafted datasets are used to (1) validate the convex optimisation framework and (2)
+explain the novel concepts by relating discovered concepts to something humans know (by learning
+a graph).
+8.4.3 Convex formulation for different datasets
+In this section, we provide further details on the convex optimisation formulations for each dataset.
+Unless otherwise stated, we use a 90-10 train-test split for the supervised datasets. In our analysis,
+we generally consider layers 19, 20, 21 and 23. However, as layers 19 and 23 showed the largest
+difference in rank compared to human data in our analysis §4.2.2, we use layer these layers to
+discover the concepts shown to grandmasters.
+Piece. We artificially created a piece dataset by sampling chess positions from grandmaster games
+sampled from ChessBase (2021). For each concept, we sampled 100 chess positions with the concept
+to create the set X+ and then created 100 chess positions without the concept to create the set
+X−(by removing the piece).
+We formulated the convex optimisation problem as follows. For pair of chess positions, x+
+i ∈X+
+and x−
+i ∈X−, we find the corresponding latent representations in layer l to create Z+
+l and Z−
+l ,
+respectively. Using these latent representations, we can search for the piece presence concept using
+the following formulation
+min ||vc,l||1 (11)
+such that vc,l·z+
+i,l ≥vc,l·z−
+i,l ∀z+
+i,l ∈Z+
+l ,z−
+i,l ∈Z−
+l. (12)
+Note that this is the same formulation as for static concepts more generally (see §4.1.1).
+Stockfish. Following McGrath et al. (2022), we extract the concepts encoded in the Stockfish
+engine. We use the Stockfish engine code to extract a concept value for each position. We sampled
+30,000 chess positions from ChessBase (2021). For each of these chess positions, we found the chess
+positions that were in the top 5th percentile (assumed to contain the concept) to construct X+ and
+the bottom 95th percentile (assumed not to contain the concept) for the concept score to construct
+X−. We randomly paired the chess positions that contained the concept, x+
+i , with chess positions
+that scored low for the concept x−
+j . Similarly to before, we extracted the latent representations for
+50
+Concept Discovery and Transfer in AlphaZero
+each concept. Then, using the formulation for static concepts, we found the concept vector using
+the following formulation
+min ||vc,l||1 (13)
+such that vc,l·z+
+i,l ≥vc,l·z−
+j,l ∀i: xi ∈X+,j : xj ∈X−
+. (14)
+Strategic. We use the strategic test suite to extract strategic concepts (Corbit et al., 2014). In this
+dataset, there are 15 different concepts. We omit the 12th concept due to irregular data formatting.
+The remaining concepts are undermine, open files, knight outposts, square vacancy, bishop vs.
+knight, recapture, offer of simplification, fgh-pawn, abc-pawn, simplification, king activity, pawn
+push center, 7th rank, avoiding an exchange (see Corbit et al., 2014, for further details).
+Each concept has a set of 100 chess positions, X, and the solution (move) requires applying a
+strategic concept in each chess position. In our analysis, we run MCTS on the chess position and
+store the search statistics. We store the optimal trajectory for each chess position xi, denoted as
+X+
+i,≤T, where T is the maximum rollout depth. Similarly we select a subpar rollout X−
+i,≤T. To find
+the subpar rollout, we find a rollout in the MCTS tree with the most visits where (1) the estimated
+difference in value is at least 0.2, and (2) the visit difference is at least 10%. As in the main text,
+for X+
+i,≤T and X−
+i,≤T, we find the corresponding latent representations in layer l: Z+
+i,≤T and Z−
+i,≤T,
+respectively. Then, we can find the concept vector using the dynamic concept formulations (see
+§4.1.2) as follows
+min ||vc,l||1 (15)
+such that vc,l·z+
+i,t ≥vc,l·z−
+i,t∀t≤T,i: xi ∈X. (16)
+In our analysis, we use a maximum depth of T = 5.
+Openings. For the openings, we focus on the English, Dutch, Scandinavian, Najdorf, French,
+Tarrasch, Winawer, Ruy Lopez, Gr¨unfeld, King’s Indian, Queen’s Gambit Declined and Queen’s
+Gambit Accepted. We consider a subset of all openings due to computational costs. For each
+opening, we use the encyclopedia of chess openings to find relevant starting chess positions to
+construct X+ (see the encyclopedia of chess openings). For each chess position, we ran MCTS to
+obtain the search statistics and used the formula in Equation 5 to find a concept for each opening.
+Further, we create a concept set X+ for each ECO index belonging to one of the aforementioned
+openings.
+AZ Games. We simulated 1,308 games. Conditional on hardware, AZ’s play is deterministic
+(after training). To create diverse games, we sample different starting chess positions. We use
+the ECO to find starting chess positions (see the encyclopedia of chess openings) and we simulate
+games from these initial chess positions. For each chess position, we ran MCTS to obtain the search
+statistics.
+We leverage AZ’s training history to find interesting chess positions. We select a version of AZ
+that is 75 Elo points weaker than the final model. To construct X+, we run through each game and
+select chess positions where the two AZ versions choose a different move. Using this approach, we
+constructed a dataset with 3,974 chess positions and used the formulation provided in Equation 5
+to find concept vectors.
+51
+Concept Discovery and Transfer in AlphaZero
+Table 6: Hyperparameter selection for β
+0.05 0.01 0.025 0.05 0.1 0.25 0.5 1.0 2.0
+Layer 18 58.42 58.58 58.50 58.42 58.17 58.17 57.42 56.75 55.00
+Layer 19 60.17 60.42 60.42 60.17 60.08 60.17 59.75 58.00 55.83
+Layer 23 58.83 59.42 59.33 58.83 58.58 56.25 53.92 47.75 40.33
+Other Implementation Details. We solve the convex optimisation problem using a standard
+solver in the package cvxpy (Diamond and Boyd, 2016; Agrawal et al., 2018).
+8.5 Beta hyperparameter tuning
+In this section, we provide the validation values for the concept amplification experiments in §5.1.3.
+For the values in Table 6, we randomly chose 2 concept sets from the STS dataset and estimated
+the amplification results for different values of β. Overall, we observe that the results are not very
+sensitive to the value of β.
+8.6 Teachability implementation
+In this section, we provide further details on the implementation of teachability. We assume that
+we have a concept vector vc,l that was found in layer l. To construct prototypes, we sample 30,000
+chess positions from AZ games. For each concept, we find chess positions for which vc,l·zi,l is in the
+top 2.5%, and store these as prototypes {x1,l,...xn,l}. For dynamic concepts, we found prototypes
+using MCTS statistics. For each chess position, we ran MCTS. Next, we found the optimal and
+subpar line (similar to the convex optimisation formulation constraint). For a prototype xi, we
+required that vc,l·z+
+i,t,l ≥vc,lz−
+i,t,l, ∀t.
+We use AZ as the teacher network. For the student network, we want to find an agent that does
+not know the concept but does understand chess. As chess is a complex game, we cannot train an
+agent from scratch (using only the curriculum). Instead, we take a training checkpoint of AZ and
+estimate its knowledge of the concept using
+T=
+xi ∈X
+[argmax(πs(xi)),argmax(πt(xi))], (17)
+where πs() is the student policy and πt() is the teacher policy. This measures how often the teacher
+and student agree on the best move. We select the student as the latest checkpoint for which the
+top-1 policy overlap is less than 0.2.
+We use the prototypes as a curriculum. We train the student network by minimizing the KL
+divergence between the policies, xi ∈Xtrain KL[πt(xi),πs(xi)]. We use the Adam optimiser (Kingma
+and Ba, 2014) with learning rate 1 ×10−4. As we have several concepts, we train each student for
+5 epochs, as we find that this is sufficiently indicative of performance if we train for longer.
+We benchmark the performance by comparing it to a student network trained on a random
+concept and evaluated on (1) the concept data and (2) the random data. A random concept is a
+vector with the same shape as the latent dimension and sampled from a standard normal distribution.
+52
+Concept Discovery and Transfer in AlphaZero
+The vector is then re-scaled by a factor of (1/n) where nis the number of hidden units in the layer.
+We use the random concept vector to find random prototypes. The randomly sampled prototypes
+are still informative as they are paired with AZ’s policy.
+8.7 Graph analysis
+We build a directed graph between AZ’s concept vectors and human-labelled concept vectors to
+improve our understanding of the new, unlabelled concepts. In our work, we found a set of concept
+vectors V (see §4). Assume we have two different concept vectors vc,l,vk,l ∈V, where c ̸= k. Our
+idea is simple: if concepts vc,l and vk,l are related, they will arise in the same chess positions. Let
+sc,i,l denote whether concept vc,l is present in a chess position iusing the latent representation zi,l in
+layer l. For each concept c, we estimate the regression model (similar to Meinshausen and B¨uhlmann
+(2006))
+sc,i,l=
+l∈19,23 k∈V\c
+βk,lsk,i,l + λ||βk,l||2 ∀i: xi ∈X, (18)
+where βk,l is the regression coefficient and X is a set of positions (we will elaborate on this later).
+If βk,l is significant at a 5% level, we add a directed edge from vk,l to vc,l. We use a regression as a
+concept vc,l may be important for vk,l but not vice-versa.
+The next question is: how do we define sc,i,l? Following the ideas in §4, we assume that product
+vc,l·zi,l is higher for zi,l, corresponding to positions that contain concept c. Therefore, for static
+concepts, we measure the concept presence as
+sstatic
+c,i,l= vc,l·zi,l, (19)
+where zi,l ∈Zs
+l, and Zs
+l is a set of latent representations in layer l corresponding to a set of chess
+positions Xs. We sample 2,000 positions from human games to create Xs as static concepts are
+found using human-labelled positions.
+For dynamics concepts, we estimate the concept relevance as
+sdynamic
+c,i,l=
+zi,l,t ∈Zi,l,≤T
+vc,l·zi,l,t (20)
+where zi,l,t ∈Zi,l,≤T are the latent representations corresponding to the AZ’s chosen MCTS rollout
+for a starting chess position xi and maximum depth T, and xi ∈Xd. We sample 2,000 positions
+from AZ’s games to construct Xd, as the dynamic concepts are predominantly found in AZ’s games.
+As we want to analyze the relationship between static and dynamic concepts, we estimate sstatic
+c,i,l
+and sdynamic
+c,i,l for each vc,l.
+In our analysis, we only keep human concepts of high quality, i.e., that have a concept constraint
+score of higher than 0.90. Further, for our analysis to be stable, we removed highly correlated
+variables – i.e., variables that had a correlation coefficient higher than 0.99 (Robinson, 1974; Snee,
+1973; Snee and Marquardt, 1984) dropping 580 concepts (out of 1,371).
+Graph Summary. The graph is dense – the graph contains 29% (180,609/625,681) of the possible
+directed edges. As the graph is very dense, we do not provide the entire graph. Instead, we provide
+parts of the graph in §6 when presenting examples of AZ’s concepts.
+53
+Concept Discovery and Transfer in AlphaZero
+Graph Verification. To verify the graph, we run an experiment to test whether two concepts
+with an edge contain related knowledge. If a model learns a concept c, this should improve the
+model’s performance on another related concept ce more than on an unrelated concept cn. For a
+concept c, let Ce denote the set of concepts with an edge and Cn denote the set of concepts with no
+edge in the graph. Following the teachability procedure in §4.2.1, we train a student model using
+prototypes of concept c. Next, using Equation 6, we evaluated student’s performance on:
+• concepts with an edge Ce; we denote the performance by Tc,ce
+• concepts without an edge (to vc,l) Cn; we denote the performance by Tc,cn
+.
+If the graph correctly captures the relationships between concepts, then we expect that a model
+trained on c performs better on Ce than Cn, i.e. Tc,ce >Tc,cn
+.
+However, we must consider that the concepts in Ce may be inherently easier to learn than those
+in Cn. To account for this, we train a model on a random set of data (as in §4.2.1), which we use as
+a benchmark. We estimate the performance of this model on Ce and Cn, which we denote by Tr,ce
+and Tr,cn , respectively.
+If our graph accurately captures the underlying relationships, we expect that Tc,ce−Tr,ce >
+Tc,cn−Tr,cn . Figure 28 shows training curves for two concepts each of which with 5 related concepts
+and 5 unrelated concepts.
+Figure 28: Teachability score on related and unrelated concepts
+We find that the performance on related concepts is significantly better than unrelated concepts
+at a 5% significance level. This suggests that the graph structure may accurately capture the
+relationship between concepts.
+8.8 Human experiments
+Recruitment. We recruited four chess players based on their Elo rating. All the participants hold
+the grandmaster title; one of our participants is rated 2600-2700, and three are rated 2700-2800.
+Experiment Instructions. Each grandmaster was asked to spend two hours on Phase 1, one
+hour on Phase 2 and two hours on Phase 3. We ask the grandmasters to provide (1) the move
+54
+Concept Discovery and Transfer in AlphaZero
+they would play or their ranked candidate moves and (2) a thought record – the idea is to capture
+any thoughts about the chess position. The grandmasters were sent the chess positions to solve at
+home, in their own time. We explained that the chess positions could vary in nature. The chess
+positions could be better, equal or worse for the player to move. Similarly, the continuation may
+require calculation or finding a general plan.
+Evaluation. We evaluated how often the grandmasters find the move selected by AZ. Note that
+if grandmasters made the right move but incorrect reasoning appeared in their free-form comments,
+we counted this as an incorrect answer.
+Prototype Filtering. to the following criteria:
+To ensure the quality of the prototype selection, we filter them according
+• Quality of the value estimate. We ensure that the AZ value estimate is close to the correct
+assessment of the prototype by running self-play and computing the expected score. If the
+expected score and the value estimate are in concordance, the prototype chess position is kept,
+otherwise, it is discarded from consideration for the human study.
+• Chess position complexity. For the concepts to be sufficiently complex to be of interest to
+the top grandmasters, we use prototypes where the policies of the 512K step checkpoint and
+fully trained models disagree on their top move. The 512K checkpoint model is 75 Elo points
+weaker than the final model, and therefore, if the policies differ, AZ learned the continuation
+during a late stage of training when it was already strong.
+• Solution complexity. We manually remove trivial chess positions where the solution is
+theoretically known (e.g., present as an entry in pre-computed tablebases such as the Syzygy
+tablebase (Bojun Guo, 2023)). Tablebases are sets of chess positions where the ground truth
+evaluation (outcome with ideal play) is known.
+• Reliability. We reject chess positions where AZ’s limited compute budget may lead to an
+unreliable chess position evaluation (i.e., where we observe abrupt changes in the predicted
+outcome). Therefore, we require that the evaluation stays approximately consistent (i.e., the
+predicted outcome (win/loss/draw) does not change) throughout the provided lines.
+We did not filter based on the difference in the value or the policy probability mass of the optimal
+move compared to other moves. The reasons are that (1) AZ’s value estimate is noisy, and (2) either
+filter could remove potentially interesting chess positions. For example, requiring a small entropy
+and large value estimate difference (between moves) would result in predominantly tactical chess
+positions, thereby omitting interesting strategic puzzles.
+AZ’s calculations. In the second stage of the human experiment, we provide part of the MCTS
+statistics. We ran MCTS without a depth limit for a maximum of 10,000 simulations. We pruned
+the MCTS tree to avoid providing too many lines, or lines that were insufficiently explored. We
+provided the main line (most frequently visited), second and third moves, ranked according to visits.
+We did this for depth t≤2.
+55
+Concept Discovery and Transfer in AlphaZero
+8.9 Extra results
+8.9.1 Concept constraint satisfaction
+Table 7: Constraint Satisfaction Results for Piece Dataset
+Concept layer 19 layer 20 layer 21 layer 23
+rook 1.0 1.0 1.0 1.0
+knight 1.0 1.0 1.0 1.0
+bishop 1.0 1.0 1.0 1.0
+queen 1.0 1.0 1.0 1.0
+pawn 1.0 1.0 1.0 1.0
+In the table below, the concepts are extracted from Stockfish 8’s public API. Further details
+can be found in Appendix A of McGrath et al. (2022).
+56
+Concept Discovery and Transfer in AlphaZero
+Table 8: Concept constraint Satisfaction Results for Stockfish
+Dataset. w/b/t denotes White/Black/total difference; mg/eg/ph
+denotes middle game/ endgame/phased value, where the phased
+value is the weighted sum between the middle and endgame val-
+ues, depending on the phase of the game.
+Concept layer 19 layer 20 layer 21 layer 23
+bishop [b,eg] 1.0 1.0 1.0 1.0
+bishop [b,mg] 1.0 0.9 0.9 1.0
+bishop [b,ph] 0.9 0.9 0.9 1.0
+bishop [t,eg] 0.7 0.7 0.4 0.5
+bishop [t,mg] 0.6 0.7 0.8 0.6
+bishop [t,ph] 0.7 0.6 0.7 0.4
+bishop [w,eg] 1.0 1.0 0.9 1.0
+bishop [w,mg] 1.0 1.0 1.0 1.0
+bishop [w,ph] 1.0 1.0 0.5 1.0
+imbalance [t,eg] 0.6 0.2 0.6 0.4
+imbalance [t,mg] 0.6 0.2 0.6 0.4
+imbalance [t,ph] 0.5 0.4 0.5 0.8
+king safety [b,eg] 0.9 0.9 0.9 0.8
+king safety [b,mg] 1.0 1.0 1.0 1.0
+king safety [b,ph] 1.0 1.0 1.0 1.0
+king safety [t,eg] 0.7 0.9 0.6 0.7
+king safety [t,mg] 0.8 0.8 0.7 0.7
+king safety [t,ph] 0.6 0.6 0.7 0.6
+king safety [w,eg] 0.6 0.7 0.6 0.6
+king safety [w,mg] 1.0 1.0 1.0 1.0
+king safety [w,ph] 0.0 1.0 1.0 1.0
+knights [b,eg] 0.0 0.0 0.9 0.0
+knights [b,mg] 0.9 0.9 0.5 0.9
+knights [b,ph] 0.0 0.0 1.0 0.8
+knights [t,eg] 0.6 0.6 0.7 0.7
+knights [t,mg] 0.9 0.5 0.9 0.9
+knights [t,ph] 0.8 0.5 0.4 0.8
+knights [w,eg] 0.9 0.8 0.8 0.9
+knights [w,mg] 1.0 0.8 0.6 0.8
+knights [w,ph] 0.8 0.6 0.3 0.8
+material [t,eg] 0.8 0.7 0.3 0.7
+material [t,mg] 0.6 0.8 0.5 0.6
+material [t,ph] 0.6 0.6 0.6 0.7
+mobility [b,eg] 1.0 1.0 1.0 1.0
+mobility [b,mg] 1.0 1.0 1.0 1.0
+mobility [b,ph] 1.0 1.0 1.0 1.0
+mobility [t,eg] 0.8 0.9 0.8 0.7
+mobility [t,mg] 0.7 0.4 0.6 0.6
+Continued on next page
+57
+Concept Discovery and Transfer in AlphaZero
+Table 8: Concept constraint Satisfaction Results for Stockfish
+Dataset. w/b/t denotes White/Black/total difference; mg/eg/ph
+denotes middle game/ endgame/phased value, where the phased
+value is the weighted sum between the middle and endgame val-
+ues, depending on the phase of the game.
+Concept layer 19 layer 20 layer 21 layer 23
+mobility [t,ph] 0.8 0.7 0.7 0.8
+mobility [w,eg] 1.0 1.0 1.0 1.0
+mobility [w,mg] 1.0 1.0 1.0 1.0
+mobility [w,ph] 1.0 1.0 1.0 1.0
+passed pawns [b,eg] 0.8 0.8 0.9 0.8
+passed pawns [b,mg] 0.8 0.9 0.7 0.7
+passed pawns [b,ph] 0.9 1.0 0.9 0.9
+passed pawns [t,eg] 0.8 0.9 0.7 0.7
+passed pawns [t,mg] 0.6 0.7 0.3 0.8
+passed pawns [t,ph] 0.6 0.5 0.6 0.7
+passed pawns [w,eg] 1.0 1.0 1.0 1.0
+passed pawns [w,mg] 0.6 0.8 0.6 0.7
+passed pawns [w,ph] 1.0 1.0 0.9 0.9
+pawns [t,eg] 0.6 0.5 0.4 0.5
+pawns [t,mg] 0.3 0.7 0.5 0.4
+pawns [t,ph] 0.8 0.7 0.7 0.7
+phase 1.0 1.0 1.0 1.0
+queens [b,eg] 0.3 0.3 0.4 0.3
+queens [b,mg] 0.9 0.9 0.8 0.8
+queens [b,ph] 0.9 0.9 0.7 0.9
+queens [t,eg] 0.3 0.3 0.4 0.3
+queens [t,mg] 0.6 0.4 0.2 0.7
+queens [t,ph] 0.6 0.5 0.6 0.6
+queens [w,eg] 0.3 0.3 0.4 0.3
+queens [w,mg] 0.8 0.7 0.6 0.9
+queens [w,ph] 0.9 0.8 0.7 0.7
+rooks [b,eg] 1.0 0.9 1.0 0.9
+rooks [b,mg] 1.0 1.0 0.9 1.0
+rooks [b,ph] 0.9 1.0 1.0 0.9
+rooks [t,eg] 0.6 0.5 0.3 0.7
+rooks [t,mg] 0.7 0.8 0.7 0.7
+rooks [t,ph] 0.7 0.5 0.5 0.8
+rooks [w,eg] 1.0 1.0 0.9 1.0
+rooks [w,mg] 1.0 1.0 1.0 1.0
+rooks [w,ph] 0.9 0.9 0.8 0.9
+scale factor 0.7 0.8 0.8 0.6
+space [b,eg] 0.3 0.3 0.4 0.3
+space [b,mg] 1.0 1.0 1.0 1.0
+space [b,ph] 1.0 1.0 0.9 1.0
+Continued on next page
+58
+Concept Discovery and Transfer in AlphaZero
+Table 8: Concept constraint Satisfaction Results for Stockfish
+Dataset. w/b/t denotes White/Black/total difference; mg/eg/ph
+denotes middle game/ endgame/phased value, where the phased
+value is the weighted sum between the middle and endgame val-
+ues, depending on the phase of the game.
+Concept layer 19 layer 20 layer 21 layer 23
+space [t,eg] 0.3 0.3 0.4 0.3
+space [t,mg] 0.8 0.8 1.0 0.9
+space [t,ph] 0.9 0.9 0.7 0.9
+space [w,eg] 0.3 0.3 0.4 0.3
+space [w,mg] 1.0 1.0 0.9 1.0
+space [w,ph] 1.0 1.0 1.0 1.0
+threats [b,eg] 1.0 1.0 0.9 0.9
+threats [b,mg] 1.0 0.7 0.8 1.0
+threats [b,ph] 1.0 0.8 0.9 1.0
+threats [t,eg] 0.7 0.9 0.7 0.7
+threats [t,mg] 0.4 0.7 0.4 0.3
+threats [t,ph] 0.4 0.6 0.7 0.4
+threats [w,eg] 0.9 0.9 0.8 0.9
+threats [w,mg] 1.0 0.8 0.9 0.9
+threats [w,ph] 1.0 0.9 1.0 1.0
+total score 0.7 0.8 0.4 0.6
+total [t,eg] 0.5 0.7 0.5 0.6
+total [t,mg] 0.8 0.6 0.6 0.8
+total [t,ph] 0.8 0.7 0.9 0.8
+Further descriptions of the STS concepts can be found at this website.
+Table 9: Concept constraint Satisfaction Results for STS Dataset
+Concept layer 19 layer 20 layer 21 layer 23
+Undermine 1.0 1.0 1.0 0.9
+Open files 1.0 1.0 1.0 1.0
+Knight outposts 1.0 1.0 1.0 0.9
+Square vacancy 1.0 1.0 1.0 1.0
+Bishop vs. knight 1.0 0.9 0.9 1.0
+Recapture 1.0 1.0 1.0 1.0
+Offer of simplification 0.9 1.0 1.0 0.8
+fgh-pawn 1.0 1.0 1.0 1.0
+abc-pawn 1.0 1.0 1.0 1.0
+Simplification 0.9 1.0 1.0 0.9
+King activity 1.0 1.0 1.0 1.0
+Pawn push center 1.0 1.0 1.0 1.0
+Continued on next page
+59
+Concept Discovery and Transfer in AlphaZero
+Table 9: Concept constraint Satisfaction Results for STS Dataset
+Concept layer 19 layer 20 layer 21 layer 23
+7th rank 1.0 1.0 1.0 1.0
+Avoid exchange 1.0 1.0 1.0 1.0
+Table 10: Concept constraint Satisfaction Results for Opening Con-
+cept Configurations
+Hyperparamters layer 19 layer 20 layer 21 layer 23
+single 1.00 (0.00) 1.00 (0.00) 1.00 (0.00) 1.00 (0.00)
+both (k=10) 1.00 (0.00) 0.99 (0.00) 0.99 (0.01) 1.00 (0.00)
+both (k=5) 1.00 (0.00) 1.00 (0.00) 1.00 (0.00) 1.00 (0.00)
+Table 11: Concep constraint Satisfaction Results for Opening Con-
+cepts
+Concept layer 19 layer 20 layer 21 layer 23
+English 1.0 1.0 1.0 1.0
+Dutch 1.0 1.0 1.0 1.0
+Scandinavian 1.0 1.0 1.0 1.0
+Sicilian 1.0 1.0 1.0 1.0
+Najdorf 1.0 1.0 1.0 1.0
+French 1.0 1.0 1.0 1.0
+Tarrasch 1.0 1.0 1.0 1.0
+Winawer 1.0 1.0 1.0 1.0
+Gr¨unfeld 1.0 1.0 1.0 1.0
+8.10 Sample Efficiency Results
+Figure 29 shows the result for sample efficiency experiment (§5.1.2) on the STS dataset. As with the
+piece dataset, we find that the convex optimisation method reaches close to full-set accuracy with as
+little as 10 or 25 data points. However, contrary to the piece dataset, we find that the performance
+is relatively similar across all layers, and slightly lower for the policy head (layer 23). One reason
+may be that these concepts are more important for the value than the policy.
+60
+Concept Discovery and Transfer in AlphaZero
+Figure 29: Sample efficiency of convex optimisation framework across 10 seeds for the bottleneck
+layer (19), value head (20) and policy head (21,23).
+61
