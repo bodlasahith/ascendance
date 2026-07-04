@@ -1,0 +1,586 @@
+Concept Amplification — Implementation Specification (§5.1.3)
+Purpose: This document is a complete specification for implementing the concept amplification experiment from "Bridging the Human–AI Knowledge Gap: Concept Discovery and Transfer in AlphaZero" §5.1.3. It is written so that an agent (Claude Code, etc.) with access to the repo and a folder of concept vectors — but not the PDF — can implement and run the full experiment. All equations, hyperparameters, architecture details, and evaluation criteria are included.
+
+1. What This Experiment Does & Why
+You have concept vectors v_c,l — but do they actually represent real concepts, and do those concepts actually influence the model's decisions? Concept amplification answers both questions by:
+    1    Injecting a concept vector into the model's intermediate activations at inference time (no retraining)
+    2    Checking whether the model's output changes in a concept-consistent direction
+If amplifying a concept vector makes the model's moves more aligned with that concept's theme, the vector captures something causally meaningful — not just a correlation in activation space.
+This is a validation experiment, not a training procedure. No model weights are changed. You're doing inference-time activation patching.
+
+2. What You Have (Inputs)
+Ingredient
+Description
+model
+The trained model (e.g. AlphaZero). You need the ability to (a) extract intermediate activations z_l at layer l during a forward pass, and (b) replace/modify those activations and continue the forward pass to get the policy output.
+concept_vectors/
+A folder of concept vectors. Each vector v_c,l is a 1-D tensor with shape (d_l,) where d_l is the hidden dimension at layer l. Each vector should have metadata indicating which layer l it belongs to.
+eval_dataset
+A set of input states grouped by concept, where each input x_i has a solution set S_i (one or more correct actions). In the paper this is the STS (Strategic Test Suite) dataset: ~100 positions per concept theme, each with known correct moves.
+What You Produce (Outputs)
+Output
+Description
+baseline_accuracy
+Per-concept accuracy of the unmodified model (% of positions where model's top move is in the solution set)
+amplified_accuracy
+Per-concept accuracy after amplification, for each value of α
+normalized_improvement
+(A_amplified - A_baseline) / A_baseline — the key metric, plotted across α values
+Plots
+Improvement vs α curves, optionally stratified by concept quality
+
+3. Architecture Context (How the Network is Structured)
+Understanding the architecture is critical because you need to know WHERE to inject the amplified activation and how to continue the forward pass from that point.
+3.1 AZ Network Layout
+Input (chess position + metadata)
+    │
+    ▼
+  3x3 conv → ReLU  (layer 0: project to 256 channels)
+    │
+    ▼
+  ResNet Block 1  → activations z_1    (shape: 256 × 8 × 8)
+  ResNet Block 2  → activations z_2
+  ...
+  ResNet Block 19 → activations z_19   ← BOTTLENECK (body output)
+    │
+    ├──────────────────────────┐
+    ▼                          ▼
+  POLICY HEAD                VALUE HEAD
+  1x1 conv → ReLU (layer 23)  1x1 conv → ReLU (layer 20)
+  1x1 conv + bias (layer 24)  flatten
+  flatten → softmax            linear → ReLU (layer 21)
+  → policy p                   linear → tanh (layer 22)
+                               → value v
+3.2 Activation Shapes
+Layer
+Type
+Activation Shape
+Notes
+0–19
+ResNet body
+(256, 8, 8) = 16,384-dim when flattened
+z_l = ReLU(z_{l-1} + g_l(z_{l-1}))
+20
+Value head conv
+(1, 8, 8) = 64-dim when flattened
+After 1x1 conv + ReLU
+21
+Value head FC
+(256,)
+After flatten + linear + ReLU
+23
+Policy head conv
+(256, 8, 8) = 16,384-dim when flattened
+After 1x1 conv + ReLU
+3.3 Where to Inject
+The concept vector v_c,l lives in the same space as the activation z_l. You modify z_l, then feed z̃_l forward through the remaining layers to get the modified policy output.
+Layers used in the paper's amplification experiments:
+    •    Layer 18 — one block before the body/head split
+    •    Layer 19 — the final body block (bottleneck), before both heads
+    •    Layer 23 — inside the policy head
+If your concept vector was found in layer l, amplify at layer l. The paper focuses on layers that affect the policy output (not value), because the evaluation metric is about which move is selected.
+IMPORTANT: If you amplify at layer 19 (body output), the modified activation flows into BOTH the policy and value heads. If you amplify at layer 23, only the policy is affected. The paper only measures policy impact either way.
+
+4. The Core Equation — Concept Amplification
+Equation 8
+z̃_l = (1 - α) * z_l  +  α * β * (||z_l|| / ||v_c,l||) * v_c,l
+Where:
+    •    z_l = the original activation at layer l for input x, shape (d_l,)
+    •    v_c,l = the concept vector for concept c at layer l, shape (d_l,)
+    •    α ∈ [0, 1] = interpolation strength (how much to amplify)
+    •    β = scaling hyperparameter (cross-validated, best overall = 0.01)
+    •    ||·|| = L2 norm (Euclidean norm)
+    •    z̃_l = the modified activation, same shape as z_l
+Implementation
+import torch
+import numpy as np
+
+def amplify_activation(z_l, v_c_l, alpha, beta=0.01):
+    """
+    Apply concept amplification to a layer's activation.
+    
+    Args:
+        z_l:    Original activation, shape (d_l,) or (batch, d_l)
+                For conv layers, flatten spatial dims first: (C, H, W) → (C*H*W,)
+        v_c_l:  Concept vector, shape (d_l,)
+        alpha:  Interpolation strength, float in [0, 1]
+        beta:   Scaling factor, float (default 0.01)
+    
+    Returns:
+        z_tilde: Modified activation, same shape as z_l
+    """
+    z_norm = torch.norm(z_l, p=2)       # ||z_l||
+    v_norm = torch.norm(v_c_l, p=2)     # ||v_c,l||
+    
+    # Avoid division by zero
+    if v_norm < 1e-10:
+        return z_l
+    
+    scale = beta * (z_norm / v_norm)
+    z_tilde = (1 - alpha) * z_l + alpha * scale * v_c_l
+    
+    return z_tilde
+4.1 Understanding the Equation — What Each Part Does
+Component
+Purpose
+(1 - α) * z_l
+Diminishes the original activation proportionally to α. At α=0, no change. At α=1, original activation is fully replaced.
+α * β * ...
+Scales up the concept injection proportionally to α. β controls overall magnitude.
+`
+
+Net effect
+At small α (e.g. 0.1), you're nudging. At large α (e.g. 0.25), you're significantly steering. The norm matching ensures the perturbation is always in a sensible range relative to the original activation.
+4.2 Handling Convolutional Activations
+If activations are (C, H, W) tensors (e.g. from ResNet blocks), you must decide how the concept vector maps to this shape:
+def amplify_conv_activation(z_l_3d, v_c_l, alpha, beta=0.01):
+    """
+    Amplify a convolutional activation.
+    
+    Args:
+        z_l_3d: shape (C, H, W), e.g. (256, 8, 8)
+        v_c_l:  shape (C * H * W,), e.g. (16384,)
+        alpha:  float
+        beta:   float
+    
+    Returns:
+        z_tilde_3d: shape (C, H, W)
+    """
+    original_shape = z_l_3d.shape
+    
+    # Flatten
+    z_flat = z_l_3d.reshape(-1)  # (C*H*W,)
+    
+    # Amplify in flat space
+    z_tilde_flat = amplify_activation(z_flat, v_c_l, alpha, beta)
+    
+    # Reshape back
+    z_tilde_3d = z_tilde_flat.reshape(original_shape)
+    
+    return z_tilde_3d
+CHECK YOUR CONCEPT VECTOR SHAPE: The concept vector must match the flattened activation dimension. If z_l is (256, 8, 8), then v_c,l should be (16384,). Verify this before running — a shape mismatch will silently produce garbage.
+
+5. Evaluation — How to Measure Success
+5.1 Baseline Accuracy (Equation 9, no amplification)
+For each concept c, you have a set of inputs X_c and a solution set S_i per input:
+def compute_accuracy(model, inputs, solution_sets, layer=None, concept_vec=None, alpha=0.0, beta=0.01):
+    """
+    Compute accuracy: % of inputs where model's top move is in the solution set.
+    
+    If layer, concept_vec, and alpha > 0 are provided, applies amplification.
+    Otherwise computes baseline accuracy.
+    
+    Args:
+        model:          The model (e.g. AZ)
+        inputs:         List of input states [x_1, x_2, ..., x_N]
+        solution_sets:  List of solution sets [S_1, S_2, ..., S_N] where each S_i 
+                        is a set/list of acceptable moves
+        layer:          Which layer to amplify (None = no amplification)
+        concept_vec:    The concept vector v_c,l (None = no amplification)
+        alpha:          Amplification strength (0 = no amplification)
+        beta:           Scaling hyperparameter
+    
+    Returns:
+        accuracy: float, proportion of inputs where top move ∈ S_i
+        correct_count: int
+    """
+    correct = 0
+    
+    for x_i, S_i in zip(inputs, solution_sets):
+        if alpha > 0 and layer is not None and concept_vec is not None:
+            # Forward pass with amplification
+            policy = forward_with_amplification(model, x_i, layer, concept_vec, alpha, beta)
+        else:
+            # Normal forward pass
+            policy = model.policy(x_i)
+        
+        top_move = argmax(policy)
+        
+        if top_move in S_i:
+            correct += 1
+    
+    accuracy = correct / len(inputs)
+    return accuracy, correct
+5.2 The Forward Pass with Amplification
+This is the key implementation piece — you need to intercept the forward pass at layer l:
+def forward_with_amplification(model, x, layer_l, v_c_l, alpha, beta=0.01):
+    """
+    Run a forward pass, but at layer `layer_l`, replace the activation
+    with the amplified version before continuing.
+    
+    This requires either:
+    (a) Hook-based approach: register a forward hook on the target layer
+    (b) Split-forward approach: run model up to layer l, modify, run the rest
+    
+    Returns:
+        policy: the output policy distribution
+    """
+    # === APPROACH A: PyTorch hooks (recommended) ===
+    modified = {}
+    
+    def hook_fn(module, input, output):
+        # output is z_l
+        z_l = output
+        z_tilde = amplify_conv_activation(z_l, v_c_l, alpha, beta)
+        modified['z_tilde'] = z_tilde
+        return z_tilde  # replaces the layer's output
+    
+    # Register hook on the target layer
+    target_layer = get_layer_by_index(model, layer_l)
+    handle = target_layer.register_forward_hook(hook_fn)
+    
+    # Run full forward pass (hook intercepts at layer_l)
+    with torch.no_grad():
+        policy, value = model(x)
+    
+    # Remove hook
+    handle.remove()
+    
+    return policy
+    
+    # === APPROACH B: Split forward (if hooks aren't feasible) ===
+    # z_l = model.forward_to_layer(x, layer_l)
+    # z_tilde = amplify_conv_activation(z_l, v_c_l, alpha, beta)
+    # policy = model.forward_from_layer(z_tilde, layer_l)
+    # return policy
+5.3 The Normalized Improvement Metric
+The paper reports normalized improvement, not raw accuracy:
+def compute_normalized_improvement(A_baseline, A_amplified):
+    """
+    Equation from §5.1.3:
+        normalized_improvement = (A_amplified - A_baseline) / A_baseline
+    
+    This gives the PERCENTAGE improvement over baseline.
+    E.g., 0.10 means 10% improvement.
+    
+    Handle edge case where baseline = 0 (concept is very hard).
+    """
+    if A_baseline == 0:
+        if A_amplified > 0:
+            return float('inf')  # or cap at some value
+        return 0.0
+    
+    return (A_amplified - A_baseline) / A_baseline
+
+6. Full Experiment Pipeline
+def run_amplification_experiment(
+    model,
+    concept_vectors,        # dict: {concept_id: (v_c, layer_l, test_accuracy)}
+    eval_dataset,           # dict: {concept_id: (inputs, solution_sets)}
+    alphas=(0.05, 0.10, 0.15, 0.20, 0.25, 0.30),
+    beta=0.01,
+    quality_thresholds=(0.90, 0.99),  # for stratified analysis
+):
+    """
+    Run the full concept amplification experiment.
+    
+    Args:
+        model: the trained model
+        concept_vectors: mapping from concept_id to (vector, layer, quality_score)
+            - quality_score is the concept's test accuracy from §5.1.1
+              (fraction of concept constraints holding on test set)
+        eval_dataset: mapping from concept_id to (inputs, solution_sets)
+        alphas: tuple of alpha values to sweep
+        beta: scaling hyperparameter (use 0.01)
+        quality_thresholds: for grouping concepts by quality in plots
+    
+    Returns:
+        results: nested dict of all measurements
+    """
+    results = {}
+    
+    for concept_id, (v_c, layer_l, quality) in concept_vectors.items():
+        if concept_id not in eval_dataset:
+            print(f"  Skipping {concept_id}: no eval data")
+            continue
+        
+        inputs, solution_sets = eval_dataset[concept_id]
+        
+        # --- Baseline (α = 0, no amplification) ---
+        A_baseline, _ = compute_accuracy(model, inputs, solution_sets)
+        
+        concept_results = {
+            'layer': layer_l,
+            'quality': quality,
+            'n_inputs': len(inputs),
+            'baseline_accuracy': A_baseline,
+            'alpha_results': {},
+        }
+        
+        # --- Sweep α values ---
+        for alpha in alphas:
+            A_amp, _ = compute_accuracy(
+                model, inputs, solution_sets,
+                layer=layer_l, concept_vec=v_c, alpha=alpha, beta=beta,
+            )
+            norm_imp = compute_normalized_improvement(A_baseline, A_amp)
+            
+            concept_results['alpha_results'][alpha] = {
+                'accuracy': A_amp,
+                'normalized_improvement': norm_imp,
+            }
+        
+        results[concept_id] = concept_results
+        print(f"  {concept_id} (layer {layer_l}, quality {quality:.2f}): "
+              f"baseline={A_baseline:.3f}, "
+              f"best_amp={max(r['accuracy'] for r in concept_results['alpha_results'].values()):.3f}")
+    
+    return results
+
+7. Plotting — Reproducing Figure 7
+The paper's Figure 7 plots normalized improvement (y-axis) vs α (x-axis), with separate lines for different concept quality tiers, and separate panels per layer.
+import matplotlib.pyplot as plt
+import numpy as np
+
+def plot_amplification_results(results, alphas, quality_thresholds=(0.90, 0.99)):
+    """
+    Reproduce Figure 7 from the paper.
+    
+    Concepts are grouped by quality (test accuracy from §5.1.1).
+    One panel per layer. Lines per quality tier.
+    """
+    # Group by layer
+    layers = sorted(set(r['layer'] for r in results.values()))
+    
+    fig, axes = plt.subplots(1, len(layers), figsize=(6 * len(layers), 5), sharey=True)
+    if len(layers) == 1:
+        axes = [axes]
+    
+    for ax, layer in zip(axes, layers):
+        layer_concepts = {k: v for k, v in results.items() if v['layer'] == layer}
+        
+        # Group by quality tier
+        for threshold in quality_thresholds:
+            tier_concepts = {
+                k: v for k, v in layer_concepts.items() 
+                if v['quality'] >= threshold
+            }
+            
+            if not tier_concepts:
+                continue
+            
+            # Average normalized improvement across concepts in this tier
+            mean_improvements = []
+            std_improvements = []
+            for alpha in alphas:
+                imps = [
+                    v['alpha_results'][alpha]['normalized_improvement']
+                    for v in tier_concepts.values()
+                    if alpha in v['alpha_results']
+                ]
+                mean_improvements.append(np.mean(imps) * 100)  # convert to %
+                std_improvements.append(np.std(imps) * 100)
+            
+            mean_arr = np.array(mean_improvements)
+            std_arr = np.array(std_improvements)
+            
+            ax.plot(alphas, mean_arr, label=f'quality ≥ {threshold}', marker='o')
+            ax.fill_between(alphas, mean_arr - std_arr, mean_arr + std_arr, alpha=0.2)
+        
+        ax.set_title(f'Layer {layer}')
+        ax.set_xlabel('α')
+        ax.axhline(y=0, color='gray', linestyle='--', linewidth=0.5)
+        ax.legend()
+    
+    axes[0].set_ylabel('% improvement (normalized)')
+    fig.suptitle('Concept Amplification: Performance Improvement vs α')
+    plt.tight_layout()
+    plt.savefig('amplification_results.png', dpi=150)
+    plt.show()
+
+8. Hyperparameter Summary
+Parameter
+Value
+Source
+Notes
+β
+0.01
+§8.5, Table 6
+Cross-validated. Best overall across layers. Results NOT very sensitive to β (0.01–0.05 all work).
+α
+Sweep [0.05 … 0.30]
+Figure 7
+The x-axis of the plot. Paper shows ~0.10 to ~0.25 range.
+Layers to test
+18, 19, 23
+§5.1.3
+18 & 19 = before policy/value split. 23 = policy head. Only policy-relevant layers.
+Eval positions per concept
+~100
+§5.1.3 (STS dataset)
+Each position has a solution set S_i (may contain multiple valid moves).
+8.1 β Tuning Table (from §8.5)
+If you want to tune β yourself using cross-validation on 2 concept sets:
+β
+Layer 18
+Layer 19
+Layer 23
+0.005
+58.42
+60.17
+58.83
+0.01
+58.58
+60.42
+59.42
+0.025
+58.50
+60.42
+59.33
+0.05
+58.42
+60.17
+58.83
+0.1
+58.17
+60.08
+58.58
+0.25
+58.17
+60.17
+56.25
+0.5
+57.42
+59.75
+53.92
+1.0
+56.75
+58.00
+47.75
+2.0
+55.00
+55.83
+40.33
+Key observation: β values above 0.25 start to degrade performance significantly, especially in the policy head (layer 23). This makes sense — large β means the concept injection overwhelms the original representation.
+
+9. Concept Quality Stratification
+The paper stratifies results by concept quality — the test accuracy from §5.1.1 (what fraction of concept constraints hold on held-out test data). Higher quality vectors produce larger amplification improvements.
+9.1 What This Means for Your Implementation
+Each concept vector in your folder should have an associated quality score. If you don't have this:
+def compute_concept_quality(v_c, layer_l, test_positives, test_negatives, model):
+    """
+    Measure concept quality: fraction of test pairs where the concept 
+    constraint holds (v · z+ >= v · z-).
+    
+    This is from §5.1.1 and is used to stratify amplification results.
+    """
+    correct = 0
+    total = 0
+    
+    for z_plus, z_minus in zip(test_positives, test_negatives):
+        if np.dot(v_c, z_plus) >= np.dot(v_c, z_minus):
+            correct += 1
+        total += 1
+    
+    return correct / total if total > 0 else 0.0
+If you already have quality scores stored with your vectors, just load them. The paper uses thresholds of 0.90 and 0.99 for grouping.
+
+10. Validation Checks & Sanity Tests
+10.1 Before running
+    •    [ ] Concept vector dimension matches flattened activation dimension at target layer
+    •    [ ] Concept vectors are non-zero (||v_c,l|| > 0)
+    •    [ ] Eval dataset has solution sets that are non-empty for each position
+    •    [ ] Model produces valid policy outputs (sums to ~1 after softmax, no NaN)
+    •    [ ] α=0 gives identical results to a normal forward pass (hook isn't breaking anything)
+10.2 During the experiment
+    •    [ ] At α=0, compute_accuracy with amplification matches baseline exactly (sanity check the hook)
+    •    [ ] Amplified activations have reasonable norms (not exploding or collapsing)
+    •    [ ] Policy output after amplification still sums to ~1 (softmax is stable)
+    •    [ ] At least some concepts show positive improvement (if zero do, something is broken)
+10.3 Expected results from the paper
+    •    [ ] Higher quality concepts (test accuracy ≥ 0.99) show larger improvement than lower quality (≥ 0.90)
+    •    [ ] Improvement generally increases with α up to a point, then may plateau or decrease
+    •    [ ] Layer 19 tends to show the strongest results (bottleneck layer)
+    •    [ ] Layer 23 (policy head) can show improvement but also degrades faster at high α or high β
+    •    [ ] Normalized improvements of 5–15% are typical for good concepts at optimal α
+    •    [ ] Some concepts may show negative improvement — this is expected for low-quality vectors
+
+11. Common Pitfalls
+Pitfall
+Explanation
+Fix
+Shape mismatch between v_c,l and z_l
+Conv activations are (C,H,W) but concept vector may be (C*H*W,) or vice versa
+Always flatten z_l before applying the equation, reshape back after. Verify len(v_c) == C*H*W.
+Forgetting the norm ratio `
+
+z_l
+Amplifying at wrong layer
+If concept was found at layer 19 but you amplify at layer 23, you're testing something different
+Always amplify at the same layer the concept vector was discovered in.
+Using value head layers for evaluation
+The paper only evaluates policy output (which move is selected), not value
+Even if concept was found in value head layers (20, 21), the evaluation metric is about the policy. You'd need the amplification to flow through to the policy somehow.
+Hook not actually modifying output
+In PyTorch, if the hook doesn't return the modified tensor, the original is used
+Ensure the hook function returns z_tilde, don't just compute it.
+Batched vs single inference
+Norm computation on a batch differs from per-example norms
+Compute `
+β too large, especially in policy head
+β ≥ 0.5 at layer 23 crashes accuracy to ~40% (see Table 6)
+Use β=0.01. Only increase if you're explicitly tuning.
+Not handling the case where baseline = 0
+Division by zero in normalized improvement
+Guard against this: if baseline=0, report raw improvement or skip that concept.
+Concept vector loaded from wrong layer file
+If your folder has vectors from multiple layers and they get mixed up
+Name files clearly (e.g., concept_42_layer19.npy) and validate dimensions match expected layer size.
+
+12. File/Module Structure Suggestion
+amplification/
+├── __init__.py
+├── amplify.py              # amplify_activation(), amplify_conv_activation()
+├── forward_hooks.py        # forward_with_amplification(), hook utilities
+├── evaluate.py             # compute_accuracy(), compute_normalized_improvement()
+├── experiment.py           # run_amplification_experiment() (orchestrator)
+├── plot.py                 # plot_amplification_results()
+├── beta_tuning.py          # optional: cross-validate β on 2 held-out concept sets
+├── utils.py                # load concept vectors from folder, load eval dataset
+└── tests/
+    ├── test_amplify.py     # unit tests for the amplification equation
+    ├── test_hooks.py       # verify hooks don't break normal forward pass
+    └── test_experiment.py  # integration test on a single concept
+
+13. Dependencies
+torch >= 1.10
+numpy
+matplotlib            # for plotting
+Optional:
+tqdm                  # progress bars over concepts × alphas
+pandas                # for results tables
+
+14. Key Equations Reference
+Equation 8 — Concept amplification:
+z̃_l = (1 - α) · z_l  +  α · β · (||z_l||₂ / ||v_{c,l}||₂) · v_{c,l}
+Equation 9 — Baseline accuracy:
+A = Σ_i  𝟙[argmax π_l(z_{i,l}) ∈ S_i]
+Normalized improvement (reported in Figure 7):
+(Ã - A) / A
+where Ã is accuracy with amplification and A is baseline accuracy.
+
+15. Quick-Start Checklist
+For the implementer — do these in order:
+    1    Load concept vectors from the folder. Parse layer info from filenames or metadata.
+    2    Load eval dataset with solution sets per concept.
+    3    Implement amplify_activation() — this is ~5 lines, get it right.
+    4    Implement the forward hook to inject at the right layer. Test that α=0 matches normal inference exactly.
+    5    Implement compute_accuracy() with and without amplification.
+    6    Run baseline (α=0) for all concepts. Sanity check against known values if available.
+    7    Sweep α from 0.05 to 0.30 in increments of 0.05.
+    8    Compute normalized improvements and generate the plot.
+    9    Stratify by concept quality if quality scores are available.
+    10    Save results as JSON/CSV and plots as PNG.
+
+16. Relationship to Other Sections
+Section
+Relationship
+§4.1 (Concept Discovery)
+Produces the concept vectors you're testing here
+§5.1.1 (Test Accuracy)
+Produces the quality scores used to stratify results
+§4.2.1 (Teachability)
+A separate validation method — amplification validates the vector captures something real, teachability validates it's transferable knowledge
+§4.2.2 (Novelty)
+Comes AFTER amplification and teachability — filters for human-novel concepts
+Amplification is typically run before teachability as a quicker validation step. It requires no training, just inference. Concepts that fail amplification (no improvement at any α) are likely noise and can be discarded before the more expensive teachability pipeline.

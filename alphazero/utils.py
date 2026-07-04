@@ -4,7 +4,6 @@ from tqdm import tqdm
 import numpy as np
 import matplotlib.colors as mcolors
 from PIL import ImageColor
-from huggingface_hub import HfApi, hf_hub_download
 
 import alphazero
 
@@ -58,6 +57,8 @@ def list_models_from_hf_hub(
         - token: token to use to list the models from the HF Hub. if a read token linked to <author> is specified, then list both public and private models.
     """
     
+    from huggingface_hub import HfApi
+
     author = DEFAULT_USER_HF if author is None else author
     api = HfApi(token=get_hf_token(token)) # will only see public models if no token is provided
     all_models = api.list_models(author=author)
@@ -90,6 +91,8 @@ def download_model_from_hf_hub(
 
     models_dir = DEFAULT_MODELS_PATH if models_dir is None else models_dir
     model_name = model_id.split("/")[-1]
+
+    from huggingface_hub import hf_hub_download
 
     # download the model weights
     _ = hf_hub_download(
@@ -176,6 +179,8 @@ def push_model_to_hf_hub(
 
     # create the model repository on the HFhub
     repo_id = "/".join([author, model_name])
+    from huggingface_hub import HfApi
+
     hfapi = HfApi(token=token)
     hfapi.create_repo(
         repo_id=repo_id,

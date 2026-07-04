@@ -155,7 +155,21 @@ class MCT():
         elif self.eval_method == TreeEval.NEURAL:
             legal_moves = cloned_board.get_moves()
             # at this level node._children_probs is not None because <node> didn't trigger the condition node.N == 0 before
-            norm_children_probs = self._nn.get_normalized_probs(node._children_probs, legal_moves)    
+            norm_children_probs = self._nn.get_normalized_probs(node._children_probs, legal_moves)
+            if hasattr(cloned_board, "get_prior_probs"):
+                prior_probs = cloned_board.get_prior_probs(legal_moves)
+                blend = getattr(cloned_board, "prior_blend", None)
+                if prior_probs and blend is not None:
+                    blended = {}
+                    for move in legal_moves:
+                        base_prob = norm_children_probs.get(move, 0.0)
+                        prior_prob = prior_probs.get(move, 0.0)
+                        blended[move] = (1.0 - blend) * base_prob + blend * prior_prob
+                    total = sum(blended.values())
+                    if total > 0:
+                        norm_children_probs = {
+                            move: prob / total for move, prob in blended.items()
+                        }
             for move, prob in norm_children_probs.items(): # OPTIONAL UPDATE: ADD DIRICHLET NOISE HERE IF NODE==ROOT 
                 node.add_child(move=move, prob=prob)
         

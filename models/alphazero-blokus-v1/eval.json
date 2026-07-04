@@ -1,0 +1,128 @@
+{
+    "eval_opponent": "random",
+    "eval_episodes": 10,
+    "results": {
+        "0": {
+            "player1_starts": {
+                "win": 4,
+                "loss": 1,
+                "draw": 0
+            },
+            "player2_starts": {
+                "win": 1,
+                "loss": 4,
+                "draw": 0
+            }
+        },
+        "1": {
+            "player1_starts": {
+                "loss": 1,
+                "win": 4,
+                "draw": 0
+            },
+            "player2_starts": {
+                "loss": 4,
+                "win": 1,
+                "draw": 0
+            }
+        },
+        "2": {
+            "player1_starts": {
+                "loss": 5,
+                "win": 0,
+                "draw": 0
+            },
+            "player2_starts": {
+                "loss": 4,
+                "win": 1,
+                "draw": 0
+            }
+        },
+        "3": {
+            "player1_starts": {
+                "win": 2,
+                "loss": 3,
+                "draw": 0
+            },
+            "player2_starts": {
+                "win": 3,
+                "loss": 2,
+                "draw": 0
+            }
+        },
+        "4": {
+            "player1_starts": {
+                "win": 2,
+                "loss": 3,
+                "draw": 0
+            },
+            "player2_starts": {
+                "loss": 3,
+                "win": 1,
+                "draw": 1
+            }
+        },
+        "5": {
+            "player1_starts": {
+                "loss": 2,
+                "win": 3,
+                "draw": 0
+            },
+            "player2_starts": {
+                "win": 1,
+                "loss": 4,
+                "draw": 0
+            }
+        },
+        "6": {
+            "player1_starts": {
+                "loss": 4,
+                "win": 1,
+                "draw": 0
+            },
+            "player2_starts": {
+                "loss": 3,
+                "win": 2,
+                "draw": 0
+            }
+        },
+        "7": {
+            "player1_starts": {
+                "loss": 4,
+                "win": 1,
+                "draw": 0
+            },
+            "player2_starts": {
+                "win": 1,
+                "loss": 4,
+                "draw": 0
+            }
+        },
+        "8": {
+            "player1_starts": {
+                "loss": 4,
+                "win": 1,
+                "draw": 0
+            },
+            "player2_starts": {
+                "win": 3,
+                "draw": 1,
+                "loss": 1
+            }
+        },
+        "9": {
+            "player1_starts": {
+                "win": 3,
+                "loss": 2,
+                "draw": 0
+            },
+            "player2_starts": {
+                "loss": 2,
+                "win": 3,
+                "draw": 0
+            }
+        }
+    },
+    "player1": "AlphaZeroPlayer",
+    "player2": "RandomPlayer"
+}
