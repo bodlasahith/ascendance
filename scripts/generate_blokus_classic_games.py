@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Generate training datasets for 4-player Classic Blokus with Pentobi heuristics.
+Generate training datasets for 4-player Classic Blokus (random or heuristic policy).
 
 Generates two types of datasets:
 1. Random policy: Each player chooses uniformly at random from legal moves
-2. Pentobi-enhanced policy: Moves weighted by learned move priors from Pentobi
+2. Heuristic policy: Moves weighted by BlokusClassicHeuristics (hand-written priors)
 
 Usage:
-    python generate_blokus_classic_games.py --output dataset_classic.npy --num-games 5000 --policy pentobi
+    python generate_blokus_classic_games.py --output dataset_classic.npy --num-games 5000 --policy heuristic
 
 Output:
     - Pickled list of Sample objects (alphazero.trainer.Sample)
@@ -61,7 +61,9 @@ class BlokusClassicDatasetGenerator:
             state = board.clone()
 
             # Play move
-            move = np.random.choice(list(move_probs.keys()), p=list(move_probs.values()))
+            # np.random.choice can't sample from a list of tuples; sample an index
+            keys = list(move_probs.keys())
+            move = keys[np.random.choice(len(keys), p=list(move_probs.values()))]
             board.play(move)
 
             # Record sample
@@ -73,10 +75,9 @@ class BlokusClassicDatasetGenerator:
 
         return samples
 
-    def generate_pentobi_policy_game(self) -> list[Sample]:
+    def generate_heuristic_policy_game(self) -> list[Sample]:
         """
-        Play one game with Pentobi-learned move priors.
-        Moves are weighted by exponential priors learned from professional games.
+        Play one game with moves sampled from BlokusClassicHeuristics priors.
         Returns list of Sample objects (one per move).
         """
         board = self.board.clone()
@@ -119,7 +120,7 @@ class BlokusClassicDatasetGenerator:
             state = board.clone()
 
             # Sample move weighted by prior
-            move = np.random.choice(legal_moves, p=weights)
+            move = legal_moves[np.random.choice(len(legal_moves), p=weights)]
             board.play(move)
 
             # Record sample
@@ -142,19 +143,21 @@ class BlokusClassicDatasetGenerator:
 
         Args:
             num_games: Number of games to generate
-            policy: "random" or "pentobi" for move selection strategy
+            policy: "random" or "heuristic" for move selection strategy
             verbose: Print progress
 
         Returns:
             List of Sample objects
         """
-        if policy not in ["random", "pentobi"]:
+        if policy == "pentobi":  # old name, kept so existing commands still run
+            policy = "heuristic"
+        if policy not in ["random", "heuristic"]:
             raise ValueError(f"Unknown policy: {policy}")
 
         policy_fn = (
             self.generate_random_policy_game
             if policy == "random"
-            else self.generate_pentobi_policy_game
+            else self.generate_heuristic_policy_game
         )
 
         all_samples = []
@@ -178,8 +181,8 @@ def main():
     parser.add_argument("--num-games", type=int, default=1000,
                         help="Number of games to generate")
     parser.add_argument("--policy", type=str, default="random",
-                        choices=["random", "pentobi"],
-                        help="Move selection policy")
+                        choices=["random", "heuristic", "pentobi"],
+                        help="Move selection policy ('pentobi' is a deprecated alias for 'heuristic')")
     parser.add_argument("--seed", type=int, default=42,
                         help="Random seed")
     parser.add_argument("--board-size", type=int, default=20,

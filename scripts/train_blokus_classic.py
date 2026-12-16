@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-Train 4-player Classic Blokus with Pentobi-learned move priors.
+Train 4-player Classic Blokus with optional heuristic move priors.
 
-This script leverages the Pentobi heuristics (learned move evaluation features)
-as prior probabilities during MCTS exploration in AlphaZero training.
+This script can use BlokusClassicHeuristics (hand-written move features: piece
+size, new corners, centrality) as prior probabilities during MCTS exploration.
 
 The integration works by:
-1. Computing Pentobi prior weights for each legal move during MCTS node expansion
+1. Computing heuristic prior weights for each legal move during MCTS node expansion
 2. Normalizing these weights to form a prior probability distribution
 3. Using these priors in the PUCT formula to bias move selection
 
@@ -38,10 +38,10 @@ from alphazero.players import AlphaZeroPlayer, RandomPlayer
 
 class BlokusClassicMCTSWithHeuristics(AlphaZeroPlayer):
     """
-    AlphaZero player enhanced with Pentobi-learned move priors.
+    AlphaZero player with optional heuristic move priors.
     
     During MCTS expansion, moves are assigned prior probabilities based on
-    learned Pentobi features (piece size, attachment points, centrality, etc.).
+    hand-written features (piece size, new corners, centrality).
     """
 
     def __init__(
@@ -71,7 +71,7 @@ class BlokusClassicMCTSWithHeuristics(AlphaZeroPlayer):
         temp: float = 1.0,
     ) -> tuple[dict, dict]:
         """
-        Play a move using MCTS with Pentobi-enhanced priors if enabled.
+        Play a move using MCTS with heuristic priors if enabled.
         """
         action_probs, visit_counts = super().play(board, temp)
 
@@ -85,7 +85,7 @@ class BlokusClassicMCTSWithHeuristics(AlphaZeroPlayer):
 
     def _get_prior_probs(self, board: BlokusClassicBoard) -> dict:
         """
-        Compute Pentobi-based prior probabilities for all legal moves.
+        Compute heuristic prior probabilities for all legal moves.
         Returns a dictionary {move -> prior_prob}.
         """
         if not self.use_heuristics:
@@ -157,7 +157,7 @@ def setup_logging(output_dir: Path) -> logging.Logger:
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Train 4-player Classic Blokus with Pentobi heuristics"
+        description="Train 4-player Classic Blokus with heuristic priors"
     )
     parser.add_argument("--config", type=str, required=True,
                         help="Path to config JSON file")
@@ -166,7 +166,7 @@ def main():
     parser.add_argument("--seed", type=int, default=42,
                         help="Random seed")
     parser.add_argument("--use-heuristics", action="store_true", default=True,
-                        help="Enable Pentobi heuristics as move priors")
+                        help="Enable BlokusClassicHeuristics as move priors")
     parser.add_argument("--device", type=str, default="cuda",
                         help="Device (cuda or cpu)")
 
@@ -189,7 +189,7 @@ def main():
     logger = setup_logging(output_dir)
     logger.info(f"Starting training: {args.experiment_name}")
     logger.info(f"Config:\n{config}")
-    logger.info(f"Using Pentobi heuristics: {args.use_heuristics}")
+    logger.info(f"Using heuristic priors: {args.use_heuristics}")
 
     # Create game objects
     board = BlokusClassicBoard(config=config)
