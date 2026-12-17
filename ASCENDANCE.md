@@ -47,9 +47,9 @@ Sub-questions, in the order they can be answered:
 | Blokus Duo (2-player, 14×14) board, net, registration | `alphazero/games/blokus.py`, `registers.py` | Implemented; rule tests in `tests/test_blokus_rules.py` |
 | Blokus Classic (4-player, 20×20) board + ResNet | same file | Implemented, untrained |
 | Blokus Duo model v1 | `models/alphazero-blokus-v1/` | 10 iterations, 25 sims, CPU. See results below |
-| Blokus game dataset | `blokus_games_10k_merged.jsonl` | **Empty file** (0 lines); generation scripts in `scripts/` |
+| Blokus game dataset | none committed | The empty root `blokus_games_10k_merged.jsonl` was removed 2026-12-16; generation scripts in `scripts/` write to `outputs/` |
 | Go | none | **Not started**: no board, network or config |
-| Pentobi | `pentobi` (gitlink to commit 9302cc0) | **No `.gitmodules` entry**, so clones can't fetch it |
+| Pentobi | not in the repo | Broken gitlink (no `.gitmodules`) removed 2026-12-16; build `pentobi-gtp` separately (see "Pentobi") |
 
 Supporting docs: `CONCEPT_AMPLIFICATION_PROGRESS.md`, `BLOKUS_TRAINING_STATUS.md`,
 `README_BLOKUS_CLASSIC.md`, `README_BLOKUS_TRAINING.md`, `docs/` (pipeline
@@ -110,15 +110,17 @@ its repo or a distro package), never as copied code:
   you build).
 - **Teacher signal (optional):** Pentobi's move choice on our positions as a
   label for "expert move", the way the Kaggle games are used for Othello.
-- **Licensing:** keep Pentobi out of this repo's source; document how to
-  install it. Two items need a decision:
-  1. `alphazero/games/blokus.py` (`BlokusClassicHeuristics`) and
-     `README_BLOKUS_CLASSIC.md` contain feature weights transcribed from
-     Pentobi's `PriorKnowledge.cpp`. Those come from GPL-3.0 code; either
-     remove them (and learn priors from our own self-play) or confirm the
-     licensing is fine before this repo is published.
-  2. The `pentobi` gitlink has no `.gitmodules`; either add a proper
-     submodule entry or drop it in favour of install docs.
+- **Licensing:** keep Pentobi out of this repo's source; install it
+  separately (`git clone https://github.com/enz/pentobi` and build
+  `pentobi_gtp` per its README, or a distro package) into the git-ignored
+  `pentobi/` folder or anywhere on `PATH`. Resolved 2026-12-16 (decision
+  delegated by Sahith, 2026-12-15):
+  1. The Pentobi-derived weights in `BlokusClassicHeuristics` and
+     `README_BLOKUS_CLASSIC.md` were removed and replaced with a small
+     hand-written prior (piece size, new corners, centre; round-number
+     weights, documented in `README_BLOKUS_CLASSIC.md`). The old weights are
+     still in git history; rewriting history is a separate decision.
+  2. The `pentobi` gitlink (no `.gitmodules`) was removed.
 
 ## Go
 
@@ -154,18 +156,27 @@ Milestones, smallest first. Each ends in something checkable.
 
 ## Repo hygiene (before any public link)
 
-Not done here, listed for a decision: `chat.json` (33k lines) and
-`paper.txt` look like private working material; duplicate files with a
-` 2` suffix (`rollout_pipeline 2.py`, `teachability_pipeline 2.py`,
+Done 2026-12-16 on `backup` (decision delegated 2026-12-15): removed
+`chat.json` (a Copilot chat export), `paper.txt` (full text of the Schut et
+al. paper; cite arXiv:2310.16410 instead), the older ` 2` duplicates
+(`rollout_pipeline 2.py`, `teachability_pipeline 2.py`,
 `generate_quiz_data 2.py`, `pyproject 2.toml`, `uv 2.lock`,
-`scratch 2.ipynb`); `amplification.pid`, `*.log`, `STS [1-13].rar`;
-~150 MB of Blokus checkpoints committed to git; the empty
-`blokus_games_10k_merged.jsonl`; and there is no `LICENSE` file.
+`scratch 2.ipynb`; each was an older copy of the file without the suffix),
+`amplification.pid`, the three root `amplification*.log` files,
+`STS [1-13].rar` (unreferenced; `data/STS_concept_eval.jsonl` stays) and the
+empty `blokus_games_10k_merged.jsonl`. `.gitignore` now covers `*.pid`, root
+amplification logs and `pentobi/`.
 
-## Open questions for Sahith / Ayush
+Still open: ~150 MB of Blokus checkpoints and the files above remain in git
+history (shrinking that needs a history rewrite, i.e. a force-push; not done
+by the routine). No `LICENSE` file yet: `pyproject.toml` says MIT; check the
+upstream repos' license and copyright lines before adding one (the routine
+can't read them).
 
-- Is the Go + Blokus comparison the direction Ayush wants for this research,
-  and is it OK to show any of it publicly before publication?
-- Keep or remove the Pentobi-derived weights in `blokus.py`?
-- Which Go variant and reference engine (9×9 + GNU Go proposed)?
-- Can the hygiene items above be cleaned up on `backup`?
+## Decisions (2026-12-15, delegated by Sahith; Ayush OK)
+
+- Go + Blokus comparison stays the direction; public posts OK with credit to
+  Ayush Jain.
+- Pentobi-derived weights removed (see "Pentobi").
+- 9×9 Go vs. GNU Go is fine.
+- Hygiene list cleaned on `backup` (see above).

@@ -15,3 +15,8 @@ CLAUDE.md
 .env
 batches/
 *__init__.py
+# run artifacts
+*.pid
+/amplification*.log
+# external engine, built separately (see ASCENDANCE.md "Pentobi")
+pentobi/

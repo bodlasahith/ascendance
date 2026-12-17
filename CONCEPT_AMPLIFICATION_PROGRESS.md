@@ -55,7 +55,7 @@ This project extends the AlphaZero implementation with concept amplification exp
 - **Research Data & Analysis**
   - STS concept evaluation dataset (`data/STS_concept_eval.jsonl`)
   - Blokus game collections for training and evaluation
-  - Pentobi library integration for Blokus game logic
+  - Pentobi as an external reference engine (planned; not vendored)
 
 ## Concept Vector Discovery & Amplification
 

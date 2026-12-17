@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Test and demo script for 4-player Classic Blokus with Pentobi heuristics.
+Test and demo script for 4-player Classic Blokus with heuristic priors.
 
 This script validates the implementation without requiring full training.
 """
@@ -27,35 +27,20 @@ def test_blokus_classic_config():
     print("  ✓ Config validates")
 
 
-def test_pentobi_heuristics():
-    """Test Pentobi heuristics constants are correct."""
-    print("Testing Pentobi heuristics...")
-    
+def test_heuristic_priors():
+    """Hand-written heuristic: bigger pieces and more new corners score higher."""
+    print("Testing heuristic priors...")
+
     import math
-    
-    TEMPERATURE = 0.84
-    
-    # Test piece score weights
-    gamma_piece_1 = math.exp(0.476 / TEMPERATURE)  # 1-square
-    gamma_piece_5 = math.exp(0.969 / TEMPERATURE)  # 5-square (pentomino)
-    
-    # Just verify they are positive and piece_5 > piece_1 (pentomino is preferred)
-    assert gamma_piece_1 > 0, f"Piece 1 gamma should be positive: {gamma_piece_1}"
-    assert gamma_piece_5 > gamma_piece_1, f"Piece 5 should be > piece 1: {gamma_piece_5} vs {gamma_piece_1}"
-    
-    # Test attach weights
-    gamma_attach_0 = math.exp(-0.177 / TEMPERATURE)  # 0 attach points
-    gamma_attach_4 = math.exp(0.694 / TEMPERATURE)   # 4+ attach points
-    
-    # Verify all are positive
-    assert gamma_attach_0 > 0, f"Attach 0 should be positive: {gamma_attach_0}"
-    assert gamma_attach_4 > 0, f"Attach 4 should be positive: {gamma_attach_4}"
-    assert gamma_attach_4 > gamma_attach_0, f"More attachments should be preferred: {gamma_attach_4} vs {gamma_attach_0}"
-    
-    print(f"  ✓ Piece score 1-square: {gamma_piece_1:.4f}")
-    print(f"  ✓ Piece score 5-square: {gamma_piece_5:.4f} (preferred)")
-    print(f"  ✓ Attach count 0: {gamma_attach_0:.4f}")
-    print(f"  ✓ Attach count 4+: {gamma_attach_4:.4f} (preferred)")
+    from alphazero.games.blokus import BlokusClassicHeuristics as H
+
+    mono = math.exp(H.SIZE_WEIGHT * 0)
+    pento = math.exp(H.SIZE_WEIGHT * 4)
+    assert pento > mono, f"Pentomino should be preferred: {pento} vs {mono}"
+    assert H.CORNER_WEIGHT > 0, "More new corners should be preferred"
+
+    print(f"  ✓ Size factor 1-square: {mono:.4f}")
+    print(f"  ✓ Size factor 5-square: {pento:.4f} (preferred)")
 
 
 def test_config_file():
@@ -151,7 +136,7 @@ def test_readme():
             "BlokusClassicBoard",
             "BlokusClassicNet",
             "Quick Start",
-            "Pentobi Heuristics",
+            "Heuristic Priors",
         ]
         
         for section in sections:
@@ -173,7 +158,7 @@ def main():
     
     tests = [
         test_blokus_classic_config,
-        test_pentobi_heuristics,
+        test_heuristic_priors,
         test_config_file,
         test_script_files,
         test_registers,

@@ -539,7 +539,7 @@ class BlokusNet(PolicyValueNetwork):
 
 @dataclass
 class BlokusClassicConfig(Config):
-    """Configuration for 4-player Classic Blokus with Pentobi heuristics."""
+    """Configuration for 4-player Classic Blokus (optional heuristic move priors)."""
     game: str = "blokus_classic"
     board_size: int = 20
     num_players: int = 4
@@ -613,6 +613,7 @@ class BlokusClassicBoard(BlokusBoard):
             self.player = player
             self.pass_move = ("pass",)
             self.max_moves = 2 * len(self.orientations)
+            self.prior_blend = 0.5
             self._init_player_state()
 
         # 4-player start positions (corners)
@@ -625,6 +626,7 @@ class BlokusClassicBoard(BlokusBoard):
 
     def __init_from_config(self, config: Config) -> None:
         self.n = config.board_size
+        self.prior_blend = getattr(config, "prior_blend", 0.5)
         self.reset()
 
     def _init_player_state(self) -> None:
@@ -842,46 +844,55 @@ class BlokusClassicNet(PolicyValueNetwork):
         )
 
 
-# Pentobi heuristics for 4-player Classic Blokus (from PriorKnowledge.cpp)
+# Hand-written move-prior heuristic for 4-player Classic Blokus.
+#
+# This replaces an earlier version whose feature weights were transcribed from
+# Pentobi's PriorKnowledge.cpp (GPL-3.0). Nothing here is derived from Pentobi:
+# the features are standard Blokus rules of thumb and the weights are round
+# numbers picked by hand, not fitted to any engine or game record. Treat them
+# as a weak exploration bias, to be replaced by priors learned from our own
+# self-play. Pentobi stays an external reference engine (see ASCENDANCE.md).
 class BlokusClassicHeuristics:
     """
-    Move evaluation heuristics learned by Pentobi's prior knowledge module.
-    Temperature = 0.84, learned via prior knowledge extraction on professional games.
+    Simple, transparent move prior: prefer big pieces early, moves that open
+    new corners for the mover, and moves toward the centre.
+
+        prior = exp(SIZE_WEIGHT * (size - 1))
+              * exp(CORNER_WEIGHT * min(new_corners, MAX_CORNERS))
+              * center_bonus
     """
 
-    TEMPERATURE = 0.84
+    SIZE_WEIGHT = 0.3     # per extra square; a pentomino gets exp(1.2) ~ 3.3x a monomino
+    CORNER_WEIGHT = 0.1   # per new corner the move opens for the mover
+    MAX_CORNERS = 8
 
-    # Learned gamma weights for different move features
-    GAMMA_POINT_OTHER = np.exp(0.137 / TEMPERATURE)  # Points in empty cells
-    GAMMA_POINT_OPP_ATTACH_OR_NB = np.exp(0.898 / TEMPERATURE)  # Points adjacent to opponent
-    GAMMA_POINT_SECOND_COLOR_ATTACH = np.exp(-0.248 / TEMPERATURE)  # Points adjacent to non-main opponent
-    GAMMA_ADJ_CONNECT = np.exp(0.616 / TEMPERATURE)  # Adjacent cells connecting pieces
-    GAMMA_ADJ_OCCUPIED_OTHER = np.exp(0.568 / TEMPERATURE)  # Adjacent occupied cells (opponent)
-    GAMMA_ADJ_FORBIDDEN_OTHER = np.exp(0.544 / TEMPERATURE)  # Adjacent forbidden cells
-    GAMMA_ADJ_OWN_ATTACH = np.exp(-0.849 / TEMPERATURE)  # Own attachment points
-    GAMMA_ADJ_NONFORBIDDEN = np.exp(-0.115 / TEMPERATURE)  # Non-forbidden adjacent cells
-    GAMMA_ATTACH_TO_PLAY = np.exp(0.007 / TEMPERATURE)  # Attach to current player
-    GAMMA_ATTACH_FORBIDDEN_OTHER = np.exp(-0.439 / TEMPERATURE)  # Forbidden for opponent
-    GAMMA_ATTACH_NONFORBIDDEN = np.array([
-        np.exp(-0.177 / TEMPERATURE),  # 0 attach points
-        np.exp(-0.002 / TEMPERATURE),  # 1 attach point
-        np.exp(0.232 / TEMPERATURE),   # 2 attach points
-        np.exp(0.342 / TEMPERATURE),   # 3 attach points
-        np.exp(0.694 / TEMPERATURE),   # 4+ attach points
-    ])
-    GAMMA_ATTACH_SECOND_COLOR = np.exp(-0.011 / TEMPERATURE)  # Attach to second opponent
-    GAMMA_LOCAL = np.exp(0.610 / TEMPERATURE)  # Local playout bonus
-
-    # Piece size bonuses (learned via feature extraction)
-    GAMMA_PIECE_SCORE = np.array([
-        1.0,  # Piece 0 (unused)
-        np.exp(0.476 / TEMPERATURE),   # 1-square (monomino)
-        np.exp(-0.316 / TEMPERATURE),  # 2-square (domino)
-        np.exp(-0.842 / TEMPERATURE),  # 3-square (tromino)
-        np.exp(-0.301 / TEMPERATURE),  # 4-square (tetromino)
-        np.exp(0.969 / TEMPERATURE),   # 5-square (pentomino) - high bonus!
-        1.0,  # Piece 6 (unused)
-    ])
+    @staticmethod
+    def count_new_corners(board: "BlokusClassicBoard", cells: list[tuple[int, int]], player: int) -> int:
+        """
+        Empty cells diagonal to the placed piece where `player` could legally
+        touch next turn: not part of the piece, not edge-adjacent to the piece
+        or to `player`'s existing stones.
+        """
+        cells_set = set(cells)
+        corners = set()
+        for r, c in cells:
+            for dr, dc in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                nr, nc = r + dr, c + dc
+                if not board._in_bounds(nr, nc) or (nr, nc) in cells_set:
+                    continue
+                if board.grid[nr][nc] != 0:
+                    continue
+                blocked = False
+                for er, ec in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    ar, ac = nr + er, nc + ec
+                    if (ar, ac) in cells_set or (
+                        board._in_bounds(ar, ac) and board.grid[ar][ac] == player
+                    ):
+                        blocked = True
+                        break
+                if not blocked:
+                    corners.add((nr, nc))
+        return len(corners)
 
     @staticmethod
     def compute_move_prior(
@@ -892,46 +903,31 @@ class BlokusClassicHeuristics:
         col: int,
         player: int,
     ) -> float:
-        """
-        Compute exponential prior weight for a move based on learned features.
-        Uses Pentobi's move evaluation heuristics.
-        """
+        """Unnormalised prior weight for a move (0.0 if illegal)."""
         if not board.is_legal_move((piece_id, orientation_id, row, col), player=player):
             return 0.0
 
         orientation = board.orientations[piece_id][orientation_id]
         cells = board._placement_cells(orientation, row, col)
-        cells_set = set(cells)
 
-        weight = 1.0
-
-        # Piece size bonus: pentomin (5-square) pieces get high boost
         piece_size = board.piece_sizes[piece_id]
-        if piece_size <= 6:
-            weight *= BlokusClassicHeuristics.GAMMA_PIECE_SCORE[piece_size]
+        weight = np.exp(BlokusClassicHeuristics.SIZE_WEIGHT * (piece_size - 1))
 
-        # Count attachment points (corners adjacent to own pieces)
-        attachment_count = 0
-        for r, c in cells:
-            for dr, dc in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
-                nr, nc = r + dr, c + dc
-                if board._in_bounds(nr, nc):
-                    if board.grid[nr][nc] == player:
-                        attachment_count += 1
+        new_corners = BlokusClassicHeuristics.count_new_corners(board, cells, player)
+        weight *= np.exp(
+            BlokusClassicHeuristics.CORNER_WEIGHT
+            * min(new_corners, BlokusClassicHeuristics.MAX_CORNERS)
+        )
 
-        attach_idx = min(4, attachment_count)
-        weight *= BlokusClassicHeuristics.GAMMA_ATTACH_NONFORBIDDEN[attach_idx]
-
-        # Bonus for capturing center area (distance-to-center)
+        # Mild pull toward the centre of the board.
         center_r, center_c = board.n / 2, board.n / 2
         avg_dist = np.mean([
             np.sqrt((r - center_r)**2 + (c - center_c)**2)
             for r, c in cells
         ])
-        center_bonus = 1.0 + 0.01 * (10.0 - avg_dist)  # Favor close-to-center
-        weight *= center_bonus
+        weight *= 1.0 + 0.01 * (10.0 - avg_dist)
 
-        return weight
+        return float(weight)
 
 
 def main():

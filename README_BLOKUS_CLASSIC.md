@@ -1,14 +1,12 @@
-# 4-Player Classic Blokus with Pentobi Heuristics
+# 4-Player Classic Blokus with Heuristic Priors
 
 ## Overview
 
-This extends the AlphaZero Blokus framework to support **4-player Classic Blokus** (20×20 board) enhanced with **Pentobi-learned heuristics**.
+This extends the AlphaZero Blokus framework to support **4-player Classic Blokus** (20×20 board), with an optional **hand-written move prior** used during MCTS.
 
-The key innovation is integrating Pentobi's learned move evaluation features as prior probabilities during MCTS, which can improve:
+The prior is a weak exploration bias (prefer big pieces, moves that open new corners, the centre). It has not been measured against a no-prior baseline yet. Pentobi is used only as an external reference engine (see `ASCENDANCE.md`); no Pentobi code or weights are in this repo.
 
-- **Faster convergence** (priors guide exploration toward strong moves)
-- **Better sample efficiency** (less exploration of obviously bad moves)
-- **More strategic play** (learned strategic patterns from professional games)
+> Earlier versions of this file and of `BlokusClassicHeuristics` used feature weights transcribed from Pentobi's GPL-3.0 `PriorKnowledge.cpp`. Those were removed on 2026-12-16 and replaced with the heuristic below.
 
 ## Architecture
 
@@ -31,17 +29,17 @@ The key innovation is integrating Pentobi's learned move evaluation features as 
 
 **BlokusClassicHeuristics**
 
-- Pentobi learned gamma weights (temperature=0.84)
+- Hand-picked weights (not fitted to any engine or game record)
 - Move features:
-  - Piece size bonus (1-5 squares, pentomino gets +0.969 weight)
-  - Attachment points (more corners = higher score)
-  - Center-distance bias (favor close-to-center early moves)
+  - Piece size (bigger pieces preferred)
+  - New corners the move opens for the mover
+  - Center-distance bias (favor close-to-center moves)
 - Enables prior probability computation for any move
 
 ### Data Flow
 
 ```
-Random/Heuristic Policy → Game samples → MCTS with Pentobi priors → Move selection
+Random/Heuristic Policy → Game samples → MCTS with heuristic priors → Move selection
                                              (applies heuristic weights)
 ```
 
@@ -66,11 +64,7 @@ policy, value = net(x)  # x: [batch, 4, 20, 20]
 ### 3. **BlokusClassicHeuristics** (`alphazero/games/blokus.py`)
 
 ```python
-# Extract from Pentobi PriorKnowledge.cpp (lines 360-393)
-# Learned via supervised learning on professional Blokus games
-GAMMA_PIECE_SCORE = [1.0, 1.610, 0.729, 0.431, 1.284, 2.635, 1.0]
-GAMMA_ATTACH_NONFORBIDDEN = [0.838, 1.001, 1.261, 1.409, 2.003]
-
+# Hand-picked weights; see "Heuristic Prior Details" below
 weight = BlokusClassicHeuristics.compute_move_prior(
     board, piece_id, orientation_id, row, col, player
 )
@@ -85,11 +79,11 @@ python scripts/generate_blokus_classic_games.py \
   --num-games 5000 \
   --policy random
 
-# Pentobi-weighted policy
+# Heuristic-weighted policy
 python scripts/generate_blokus_classic_games.py \
-  --output runs/dataset_pentobi.pkl \
+  --output runs/dataset_heuristic.pkl \
   --num-games 5000 \
-  --policy pentobi
+  --policy heuristic
 ```
 
 ### 5. **Training** (`scripts/train_blokus_classic.py`)
@@ -106,11 +100,11 @@ python scripts/train_blokus_classic.py \
 ### 1. Generate Dataset
 
 ```bash
-# 5000 games with Pentobi heuristics (takes ~4-6 hours)
+# 5000 games with the heuristic policy
 python scripts/generate_blokus_classic_games.py \
-  --output data/blokus_classic_pentobi.pkl \
+  --output data/blokus_classic_heuristic.pkl \
   --num-games 5000 \
-  --policy pentobi \
+  --policy heuristic \
   --seed 42
 ```
 
@@ -135,7 +129,7 @@ Edit `configs/blokus_classic.json`:
 ```bash
 python scripts/train_blokus_classic.py \
   --config configs/blokus_classic.json \
-  --experiment-name classic_with_pentobi_v1 \
+  --experiment-name classic_heuristic_v1 \
   --use-heuristics
 ```
 
@@ -143,67 +137,33 @@ python scripts/train_blokus_classic.py \
 
 ```bash
 # Watch logs
-tail -f runs/classic_with_pentobi_v1/train.log
+tail -f runs/classic_heuristic_v1/train.log
 
 # Check checkpoints
 ls models/alphazero-blokus-classic-*.pt
 ```
 
-## Pentobi Heuristics Details
+## Heuristic Prior Details
 
-### Learned Gamma Weights (Temperature = 0.84)
+```
+prior = exp(SIZE_WEIGHT * (size - 1))                      # SIZE_WEIGHT = 0.3
+      * exp(CORNER_WEIGHT * min(new_corners, 8))           # CORNER_WEIGHT = 0.1
+      * (1 + 0.01 * (10 - mean distance to board centre))
+```
 
-**Piece Size Bonuses:**
-
-- 1-square (monomino): exp(0.476/0.84) = 1.610
-- 2-square (domino): exp(-0.316/0.84) = 0.729
-- 3-square (tromino): exp(-0.842/0.84) = 0.431
-- 4-square (tetromino): exp(-0.301/0.84) = 1.284
-- **5-square (pentomino): exp(0.969/0.84) = 2.635 ← HIGH PRIORITY**
-- 6-square: unused
-
-**Attachment Point Bonuses:**
-
-- 0 attach: exp(-0.177/0.84) = 0.838
-- 1 attach: exp(-0.002/0.84) = 1.001
-- 2 attach: exp(0.232/0.84) = 1.261
-- 3 attach: exp(0.342/0.84) = 1.409
-- 4+ attach: exp(0.694/0.84) = 2.003 ← HIGHLY VALUED
-
-**Other Features:**
-
-- Point in empty cell: exp(0.137/0.84) = 1.147
-- Point near opponent: exp(0.898/0.84) = 2.462
-- Adjacent connection: exp(0.616/0.84) = 2.051
-- Local playout bonus: exp(0.610/0.84) = 1.842
+- **size**: squares in the piece (1-5). A pentomino gets exp(1.2) ≈ 3.3× a monomino.
+- **new_corners**: empty cells diagonal to the placed piece that are not edge-adjacent to it or to the mover's existing pieces, i.e. places the mover could attach next turn.
+- The weights are round numbers chosen by hand. The plan is to replace this with priors learned from our own self-play.
 
 ### How Priors Work
 
-1. **Compute prior for move (piece, orientation, row, col):**
+1. Compute the prior for each legal move, normalise to a distribution (pass gets a tiny weight).
+2. Use it as `P` in PUCT: `Q + c·P·√(parent_N)/(1+N)`.
+3. Moves with high priors are explored first.
 
-   ```
-   prior = GAMMA_PIECE_SCORE[size]
-         × GAMMA_ATTACH_NONFORBIDDEN[min(4, attach_count)]
-         × center_bonus
-   ```
+## Comparison: Baseline vs Heuristic Priors
 
-2. **During MCTS expansion:**
-   - Compute prior for each legal move
-   - Normalize to probability distribution
-   - Use in PUCT: Q + c·P·√(parent_N)/(1+N)
-
-3. **Effect:** Moves with high priors are explored first, biasing the tree toward strategically sound positions
-
-## Comparison: Baseline vs Pentobi-Enhanced
-
-### Expected Improvements
-
-| Metric                 | Baseline       | Pentobi-Enhanced |
-| ---------------------- | -------------- | ---------------- |
-| Convergence            | ~10 iterations | ~8 iterations    |
-| Sample efficiency      | 100%           | ~120%            |
-| Avg win rate vs random | 85%            | 90%+             |
-| Policy bias            | Uniform random | Learned patterns |
+Not measured yet. Run the A/B test below and record the numbers here.
 
 ### How to A/B Test
 
@@ -246,7 +206,7 @@ tail -50 runs/classic_heuristics/train.log
 
 - Prior probabilities stored in `Node.P`
 - PUCT formula: `Q + c·P·√(parent_N)/(1+N)`
-- Pentobi weights applied during board expansion in `AlphaZeroPlayer._select_node()`
+- Heuristic priors applied during board expansion in `AlphaZeroPlayer._select_node()`
 
 ### Data Augmentation
 
@@ -275,9 +235,7 @@ tail -50 runs/classic_heuristics/train.log
 
 ## Literature & References
 
-- **Pentobi**: Competitive Blokus solver using MCTS + learned heuristics
-  - PriorKnowledge.cpp: Lines 360-393 (Classic variant weights)
-  - PathKnowledge.h: Feature extraction (piece score, attachment, etc.)
+- **Pentobi** (Markus Enzenberger, GPL-3.0, https://github.com/enz/pentobi): strong Blokus engine. Planned as an external opponent over GTP only; none of its code or weights are used here
 - **AlphaZero**: Mastering Chess and Go without Human Knowledge
   - Priors used to bias MCTS exploration
   - Policy network trained via self-play with MCTS-guided targets
@@ -287,7 +245,7 @@ tail -50 runs/classic_heuristics/train.log
 1. **Complete training:** Monitor convergence over 10 iterations
 2. **Evaluate:** Play trained model vs baseline + random opponents
 3. **Analyze:** Use linear probes to understand learned strategies
-4. **Extend:** Try hybrid heuristics (Pentobi priors + learned adjustments)
+4. **Extend:** Learn priors from our own self-play and compare against Pentobi as an external opponent
 
 ---
 
