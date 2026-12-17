@@ -167,9 +167,11 @@ al. paper; cite arXiv:2310.16410 instead), the older ` 2` duplicates
 empty `blokus_games_10k_merged.jsonl`. `.gitignore` now covers `*.pid`, root
 amplification logs and `pentobi/`.
 
-Still open: ~150 MB of Blokus checkpoints and the files above remain in git
-history (shrinking that needs a history rewrite, i.e. a force-push; not done
-by the routine). No `LICENSE` file yet: `pyproject.toml` says MIT; check the
+Done 2026-12-16 (local session, approved by Sahith): the Blokus v1 `.pt`
+checkpoints moved to the `blokus-v1-checkpoints` GitHub release (see
+`README_BLOKUS_TRAINING.md`), and git history on all branches was rewritten to
+drop them and the deleted files above. A pre-rewrite backup bundle is on
+Sahith's machine (`~/ascendance-backup-2026-12-16.bundle`). No `LICENSE` file yet: `pyproject.toml` says MIT; check the
 upstream repos' license and copyright lines before adding one (the routine
 can't read them).
 

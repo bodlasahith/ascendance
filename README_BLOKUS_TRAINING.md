@@ -214,6 +214,17 @@ runs/
 ├── blokus_training_YYYYMMDD_HHMMSS.log  # Training log
 ```
 
+### Pretrained v1 checkpoints
+
+The trained `alphazero-blokus-v1` weights (final model + 10 checkpoints,
+~140 MB) aren't in git. Download them from the
+[`blokus-v1-checkpoints` release](https://github.com/bodlasahith/ascendance/releases/tag/blokus-v1-checkpoints)
+and unzip from the repo root:
+
+```bash
+gh release download blokus-v1-checkpoints -R bodlasahith/ascendance && unzip alphazero-blokus-v1.zip
+```
+
 ---
 
 ## Next Steps After Training

@@ -20,3 +20,6 @@ batches/
 /amplification*.log
 # external engine, built separately (see ASCENDANCE.md "Pentobi")
 pentobi/
+
+# Blokus v1 checkpoints live in the blokus-v1-checkpoints GitHub release
+models/alphazero-blokus-v1/**/*.pt
