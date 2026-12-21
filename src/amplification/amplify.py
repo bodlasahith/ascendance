@@ -334,3 +334,83 @@ def evaluate_concept_on_dataset(
         "n_positions": len(list(eval_dataset)),
         "alpha_results": results,
     }
+
+
+# --- Controls -------------------------------------------------------------
+#
+# With beta = 0.01 the concept term alpha * beta * ||z|| / ||v|| * v is about
+# alpha% of ||z||, while (1 - alpha) * z rescales the whole activation by
+# alpha. Two controls separate "this concept" from "any perturbation":
+#   - random directions at the same layer and norm, same positions/alphas;
+#   - rescale only: the same hook with beta = 0, i.e. z' = (1 - alpha) * z.
+
+
+def random_directions_like(
+    concept_vector: np.ndarray,
+    k: int,
+    seed: int = 0,
+) -> list[np.ndarray]:
+    """k Gaussian random directions with the same shape and L2 norm as the concept."""
+    v = np.asarray(concept_vector, dtype=np.float32)
+    norm = float(np.linalg.norm(v))
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(k):
+        r = rng.standard_normal(v.shape).astype(np.float32)
+        r *= norm / max(float(np.linalg.norm(r)), 1e-12)
+        out.append(r)
+    return out
+
+
+def _mean_std(xs: list[float]) -> tuple[Optional[float], Optional[float]]:
+    if not xs:
+        return None, None
+    arr = np.asarray(xs, dtype=np.float64)
+    return float(arr.mean()), float(arr.std())
+
+
+def summarize_controls(
+    concept: dict,
+    random_runs: list[dict],
+    rescale_run: Optional[dict] = None,
+) -> dict:
+    """
+    Per-alpha comparison of a concept against its controls.
+
+    Each argument is a pipeline output dict with "results" (alpha -> move
+    change etc.) and optionally "eval" (alpha_results -> accuracy).
+    Returns {alpha: {...}} with the concept's number, the random mean/std,
+    the rescale-only number, and concept minus each.
+    """
+
+    def move(run: dict, a: str) -> Optional[float]:
+        r = run.get("results", {}).get(a)
+        return None if r is None else float(r["move_change_rate"])
+
+    def acc(run: dict, a: str) -> Optional[float]:
+        ev = run.get("eval") or {}
+        r = ev.get("alpha_results", {}).get(a)
+        return None if r is None else float(r["accuracy"])
+
+    summary: dict[str, dict] = {}
+    for a in concept.get("results", {}):
+        row: dict[str, Any] = {}
+        for metric, get in (("move_change", move), ("accuracy", acc)):
+            c = get(concept, a)
+            if c is None:
+                continue
+            rand_vals = [x for x in (get(r, a) for r in random_runs) if x is not None]
+            r_mean, r_std = _mean_std(rand_vals)
+            row[metric] = {
+                "concept": c,
+                "random_mean": r_mean,
+                "random_std": r_std,
+                "random_n": len(rand_vals),
+                "concept_minus_random": None if r_mean is None else c - r_mean,
+            }
+            if rescale_run is not None:
+                s = get(rescale_run, a)
+                row[metric]["rescale_only"] = s
+                row[metric]["concept_minus_rescale"] = None if s is None else c - s
+        summary[a] = row
+    return summary
