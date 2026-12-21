@@ -248,6 +248,8 @@ def load_amplification_eval_dataset(path: str, max_positions: int | None = None)
     for entry in data:
         if not required_keys.issubset(entry.keys()):
             raise ValueError("Each evaluation position must include 'grid', 'player', and 'solutions'.")
+        # JSON has no tuples: turn [r, c] back into the (r, c) actions the boards use.
+        entry["solutions"] = [_solution_to_action(s) for s in entry["solutions"]]
 
     return data
 
