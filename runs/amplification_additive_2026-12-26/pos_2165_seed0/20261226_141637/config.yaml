@@ -1,0 +1,33 @@
+experiment_name: amplification_additive_2026-12-26/pos_2165_seed0
+model:
+  source: file
+  board_size: 8
+  name: alphazero-othello-8
+  checkpoint_path: models/
+positions:
+  source: model_play
+  board_size: 8
+  n_games: 3
+  n_sims: 100
+  temp: 1.0
+  min_move_number: 0
+  max_move_number: 60
+concept_vectors:
+- name: pos_2165
+  path: runs/novel/BasicVector/pos_2165/layer=bn2/concept_vector.npy
+  layer: bn2
+intervention: additive
+alpha_range:
+- -0.5
+- -0.2
+- 0.0
+- 0.2
+- 0.5
+- 1.0
+n_sims: 100
+max_positions: 50
+evaluation_dataset:
+  path: data/STS_concept_eval.jsonl
+  max_positions: 20
+seed: 0
+random_control: 5

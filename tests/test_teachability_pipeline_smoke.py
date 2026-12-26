@@ -78,7 +78,11 @@ class TestTeachabilityPipelineSmoke(unittest.TestCase):
             with patch.object(tp.DATASETS, "get", side_effect=datasets_get), \
                  patch.object(tp.MODELS, "get", side_effect=models_get), \
                  patch.object(
-                     tp, "dynamic_prototypes_for_concept",
+                     tp, "precompute_rollout_data",
+                     return_value=([], {"n_positions": len(positions)}),
+                 ), \
+                 patch.object(
+                     tp, "filter_prototypes_from_cache",
                      return_value=(positions[:25], proto_meta, {"n_accepted": 25}),
                  ), \
                  patch.object(

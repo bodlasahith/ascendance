@@ -1,0 +1,39 @@
+experiment_name: "amplification_pos_2812_controls"
+
+model:
+  source: "file"
+  board_size: 8
+  name: "alphazero-othello-8"
+  checkpoint_path: "models/"
+
+positions:
+  source: "model_play"
+  board_size: 8
+  n_games: 3
+  n_sims: 100
+  temp: 1.0
+  min_move_number: 0
+  max_move_number: 60
+
+concept_vectors:
+  - name: "pos_2812_basic_vector"
+    path: "runs/novel/BasicVector/pos_2812/layer=bn2/concept_vector.npy"
+    layer: "bn2"
+  - name: "pos_2812_teachable"
+    path: "runs/novel/Teachable/pos_2812/layer=bn2/concept_vector.npy"
+    layer: "bn2"
+
+alpha_range: [-0.2, -0.1, 0.0, 0.1, 0.2, 0.3]
+n_sims: 100
+beta: 0.01
+intervention: "convex"   # original formula; the default is now additive (ASCENDANCE.md milestone 1)
+max_positions: 50
+
+evaluation_dataset:
+  path: "data/STS_concept_eval.jsonl"
+  max_positions: 20
+
+# Controls (ASCENDANCE.md milestone 1). Same positions, layer and alpha grid.
+seed: 0
+random_control: 5   # random directions per concept, same norm as the concept
+rescale_control: true   # beta = 0: z' = (1 - alpha) z, no direction at all
