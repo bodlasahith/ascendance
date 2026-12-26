@@ -17,15 +17,42 @@ def test_amplify_activation_expected():
     beta = 1.0
     scale = beta * (5.0 / 2.0)
     expected = (1 - alpha) * z + alpha * scale * v
-    out = amplify_activation(z, v, alpha=alpha, beta=beta)
+    out = amplify_activation(z, v, alpha=alpha, beta=beta, intervention="convex")
     assert torch.allclose(out, expected)
 
 
 def test_rescale_only_control_is_beta_zero():
     z = torch.tensor([3.0, 4.0])
     v = torch.tensor([0.0, 2.0])
-    out = amplify_activation(z, v, alpha=0.3, beta=0.0)
+    out = amplify_activation(z, v, alpha=0.3, beta=0.0, intervention="convex")
     assert torch.allclose(out, 0.7 * z)
+
+
+def test_additive_is_default_and_ignores_beta():
+    z = torch.tensor([3.0, 4.0])  # ||z|| = 5
+    v = torch.tensor([0.0, 2.0])  # unit direction (0, 1)
+    expected = z + 0.5 * 5.0 * torch.tensor([0.0, 1.0])
+    assert torch.allclose(amplify_activation(z, v, alpha=0.5), expected)
+    assert torch.allclose(amplify_activation(z, v, alpha=0.5, beta=0.01), expected)
+    # Doesn't shrink z: the component orthogonal to v is untouched.
+    assert torch.allclose(amplify_activation(z, v, alpha=-0.3)[0], z[0])
+
+
+def test_additive_uses_per_sample_norm_for_4d():
+    z = torch.zeros(2, 1, 2, 2)
+    z[0, 0, 0, 0] = 1.0   # ||z_0|| = 1
+    z[1, 0, 0, 0] = 10.0  # ||z_1|| = 10
+    v = torch.tensor([0.0, 0.0, 0.0, 3.0])
+    out = amplify_activation(z, v, alpha=0.2).view(2, -1)
+    assert torch.allclose(out[:, 3], torch.tensor([0.2, 2.0]))
+    assert torch.allclose(out[:, 0], torch.tensor([1.0, 10.0]))
+
+
+def test_unknown_intervention_rejected():
+    import pytest
+
+    with pytest.raises(ValueError):
+        amplify_activation(torch.ones(2), torch.ones(2), alpha=0.1, intervention="multiply")
 
 
 def test_random_directions_like_matches_norm_and_is_seeded():

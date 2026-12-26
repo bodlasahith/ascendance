@@ -19,6 +19,7 @@ from src.amplification.amplify import (
     evaluate_concept_on_dataset,
     random_directions_like,
     summarize_controls,
+    INTERVENTIONS,
 )
 
 
@@ -64,6 +65,14 @@ def main() -> None:
         help="also run each concept with beta=0, i.e. z' = (1 - alpha) z (overrides config rescale_control)",
     )
     parser.add_argument("--seed", type=int, default=None, help="overrides config seed")
+    parser.add_argument("--concept", action="append", default=None,
+                        help="only run this concept_vectors name (repeatable); for running concepts in parallel")
+    parser.add_argument("--experiment_name", default=None, help="overrides config experiment_name (run dir)")
+    parser.add_argument(
+        "--intervention", choices=INTERVENTIONS, default=None,
+        help="additive: z + alpha*||z||*v/||v|| (default); convex: the original "
+             "(1 - alpha) z + alpha*beta*||z||/||v||*v (overrides config intervention)",
+    )
     args = parser.parse_args()
 
     cfg = load_yaml(args.config)
@@ -73,6 +82,19 @@ def main() -> None:
         cfg["rescale_control"] = True
     if args.seed is not None:
         cfg["seed"] = args.seed
+    if args.concept:
+        names = {c["name"] for c in cfg["concept_vectors"]}
+        unknown = set(args.concept) - names
+        if unknown:
+            raise SystemExit(f"Unknown --concept {sorted(unknown)}; config has {sorted(names)}")
+        cfg["concept_vectors"] = [c for c in cfg["concept_vectors"] if c["name"] in args.concept]
+    if args.experiment_name is not None:
+        cfg["experiment_name"] = args.experiment_name
+    if args.intervention is not None:
+        cfg["intervention"] = args.intervention
+    # Configs written before 2026-12-26 used the convex formula without naming it;
+    # they say `intervention: convex` now. Anything else defaults to additive.
+    cfg.setdefault("intervention", "additive")
     seed = int(cfg.get("seed", 0))
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -118,6 +140,13 @@ def main() -> None:
 
     n_random = int(cfg.get("random_control", 0))
     rescale_control = bool(cfg.get("rescale_control", False))
+    intervention = cfg["intervention"]
+    if intervention == "additive":
+        beta = 1.0  # unused by the additive formula; recorded as 1 for clarity
+        if rescale_control:
+            print("Note: rescale_control skipped (the additive intervention never rescales z).")
+            rescale_control = False
+    print(f"Intervention: {intervention}")
 
     def run_one(name: str, vector: np.ndarray, layer: str, beta_i: float) -> dict:
         results = run_amplification_experiment(
@@ -128,6 +157,7 @@ def main() -> None:
             alpha_range=alpha_range,
             n_sims=n_sims,
             beta=beta_i,
+            intervention=intervention,
         )
         if eval_dataset is not None:
             eval_summary = evaluate_concept_on_dataset(
@@ -138,6 +168,7 @@ def main() -> None:
                 alpha_range=alpha_range,
                 n_sims=n_sims,
                 beta=beta_i,
+                intervention=intervention,
             )
         else:
             eval_summary = None
@@ -145,6 +176,7 @@ def main() -> None:
             "name": name,
             "layer": layer,
             "beta": beta_i,
+            "intervention": intervention,
             "results": {
                 str(alpha): {
                     "move_change_rate": r.move_change_rate,

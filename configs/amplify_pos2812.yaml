@@ -26,6 +26,7 @@ concept_vectors:
 alpha_range: [-0.3, -0.2, -0.1, 0.0, 0.1, 0.2, 0.3, 0.5]
 n_sims: 200
 beta: 0.01
+intervention: "convex"   # original formula; the default is now additive (ASCENDANCE.md milestone 1)
 max_positions: 100
 
 evaluation_dataset:

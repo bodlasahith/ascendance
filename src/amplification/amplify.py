@@ -13,19 +13,31 @@ from alphazero.games.othello import OthelloBoard
 from alphazero.players import AlphaZeroPlayer
 
 
+INTERVENTIONS = ("additive", "convex")
+
+
 def amplify_activation(
     z: torch.Tensor,
     v: torch.Tensor,
     alpha: float,
     beta: float = 0.01,
+    intervention: str = "additive",
 ) -> torch.Tensor:
     """
     Apply concept amplification to an activation tensor.
 
-    z' = (1 - alpha) * z + alpha * beta * (||z|| / ||v||) * v
+    intervention="additive" (default since 2026-12-24, ASCENDANCE.md milestone 1):
+        z' = z + alpha * ||z|| * v / ||v||          (beta is ignored)
+    intervention="convex" (the original formula, kept for comparison):
+        z' = (1 - alpha) * z + alpha * beta * (||z|| / ||v||) * v
 
-    Supports shapes: (D,), (N, D), or (N, C, H, W).
+    The convex form also shrinks z by (1 - alpha); at beta = 0.01 that
+    rescaling dominated, so every direction (concept or random) looked alike.
+    ||z|| is per sample. Supports shapes: (D,), (N, D), or (N, C, H, W).
     """
+    if intervention not in INTERVENTIONS:
+        raise ValueError(f"intervention must be one of {INTERVENTIONS}, got {intervention!r}")
+    keep, scale_beta = (1.0, 1.0) if intervention == "additive" else (1 - alpha, beta)
     if not torch.is_tensor(z):
         raise TypeError("z must be a torch.Tensor")
     if not torch.is_tensor(v):
@@ -38,8 +50,8 @@ def amplify_activation(
         v_norm = torch.norm(v, p=2)
         if v_norm < 1e-10:
             return z
-        scale = beta * (z_norm / v_norm)
-        return (1 - alpha) * z + alpha * scale * v
+        scale = scale_beta * (z_norm / v_norm)
+        return keep * z + alpha * scale * v
 
     if z.dim() == 2:
         if v.numel() != z.shape[1]:
@@ -48,8 +60,8 @@ def amplify_activation(
         v_norm = torch.norm(v, p=2)
         if v_norm < 1e-10:
             return z
-        scale = beta * (z_norm / v_norm)
-        return (1 - alpha) * z + alpha * scale * v
+        scale = scale_beta * (z_norm / v_norm)
+        return keep * z + alpha * scale * v
 
     if z.dim() == 4:
         n, c, h, w = z.shape
@@ -60,8 +72,8 @@ def amplify_activation(
         if v_norm < 1e-10:
             return z
         z_norm = torch.norm(z_flat, p=2, dim=1, keepdim=True)
-        scale = beta * (z_norm / v_norm)
-        z_tilde = (1 - alpha) * z_flat + alpha * scale * v
+        scale = scale_beta * (z_norm / v_norm)
+        z_tilde = keep * z_flat + alpha * scale * v
         return z_tilde.view(n, c, h, w)
 
     raise ValueError(f"Unsupported activation shape: {tuple(z.shape)}")
@@ -74,6 +86,7 @@ def amplification_hook(
     concept_vector: np.ndarray | torch.Tensor,
     alpha: float,
     beta: float = 0.01,
+    intervention: str = "additive",
 ):
     """
     Context manager that registers a forward hook and applies amplification.
@@ -93,7 +106,7 @@ def amplification_hook(
             out = out[0]
         if not torch.is_tensor(out):
             raise TypeError("Hook output is not a torch.Tensor")
-        return amplify_activation(out, v, alpha=alpha, beta=beta)
+        return amplify_activation(out, v, alpha=alpha, beta=beta, intervention=intervention)
 
     handle = modules[layer].register_forward_hook(hook_fn)
     try:
@@ -125,11 +138,12 @@ def _run_mcts(
     concept_vector: Optional[np.ndarray | torch.Tensor] = None,
     alpha: float = 0.0,
     beta: float = 0.01,
+    intervention: str = "additive",
 ) -> Tuple[tuple, float]:
     player = AlphaZeroPlayer(n_sim=n_sims, nn=net)
 
     if layer is not None and concept_vector is not None and alpha != 0.0:
-        with amplification_hook(net, layer, concept_vector, alpha=alpha, beta=beta):
+        with amplification_hook(net, layer, concept_vector, alpha=alpha, beta=beta, intervention=intervention):
             move, _, _, _ = player.get_move(board, temp=0)
     else:
         move, _, _, _ = player.get_move(board, temp=0)
@@ -146,6 +160,7 @@ def run_amplification_experiment(
     alpha_range: Iterable[float],
     n_sims: int,
     beta: float = 0.01,
+    intervention: str = "additive",
 ) -> Dict[float, AmplificationResult]:
     """
     Run concept amplification via MCTS and report move/value shifts.
@@ -181,6 +196,7 @@ def run_amplification_experiment(
                 concept_vector=concept_vector,
                 alpha=alpha,
                 beta=beta,
+                intervention=intervention,
             )
             if move != baseline_moves[idx]:
                 move_changes += 1
@@ -262,6 +278,7 @@ def compute_accuracy_on_dataset(
     alpha: float = 0.0,
     beta: float = 0.01,
     n_sims: int = 200,
+    intervention: str = "additive",
 ) -> float:
     if len(list(dataset)) == 0:
         raise ValueError("Evaluation dataset is empty")
@@ -283,6 +300,7 @@ def compute_accuracy_on_dataset(
             concept_vector=concept_vector,
             alpha=alpha,
             beta=beta,
+            intervention=intervention,
         )
 
         if move in solutions or tuple(move) in solutions:
@@ -302,6 +320,7 @@ def evaluate_concept_on_dataset(
     alpha_range: Iterable[float],
     n_sims: int,
     beta: float = 0.01,
+    intervention: str = "additive",
 ) -> dict:
     baseline = compute_accuracy_on_dataset(
         net,
@@ -310,6 +329,7 @@ def evaluate_concept_on_dataset(
         concept_vector=None,
         alpha=0.0,
         beta=beta,
+        intervention=intervention,
         n_sims=n_sims,
     )
 
@@ -322,6 +342,7 @@ def evaluate_concept_on_dataset(
             concept_vector=concept_vector,
             alpha=alpha,
             beta=beta,
+            intervention=intervention,
             n_sims=n_sims,
         )
         results[str(alpha)] = {
@@ -338,11 +359,13 @@ def evaluate_concept_on_dataset(
 
 # --- Controls -------------------------------------------------------------
 #
-# With beta = 0.01 the concept term alpha * beta * ||z|| / ||v|| * v is about
-# alpha% of ||z||, while (1 - alpha) * z rescales the whole activation by
-# alpha. Two controls separate "this concept" from "any perturbation":
+# Two controls separate "this concept" from "any perturbation":
 #   - random directions at the same layer and norm, same positions/alphas;
-#   - rescale only: the same hook with beta = 0, i.e. z' = (1 - alpha) * z.
+#   - rescale only (convex intervention only): the same hook with beta = 0,
+#     i.e. z' = (1 - alpha) * z. With beta = 0.01 the concept term was about
+#     alpha% of ||z|| while (1 - alpha) * z rescaled everything, which is why
+#     the additive intervention (no rescaling) is now the default. For additive
+#     the rescale-only control would be the identity, so the pipeline skips it.
 
 
 def random_directions_like(
