@@ -111,6 +111,50 @@ nothing here supports a concept-specific causal effect. Results:
 run every concept got the same 2 random directions (seeded by concept index,
 one concept per process); fixed since (seeded by concept name).
 
+**Additive intervention, 5 distinct concepts × 5 random × 3 seeds (run
+2026-12-26).** Following the 2026-12-24 decision, the default is now
+`z' = z + α·‖z‖·v̂` (no rescaling of z; the old formula is
+`intervention: convex`). Concepts: the BasicVector vectors for pos_0001,
+pos_1449, pos_2165, pos_2549, pos_2812 (all distinct by MD5; layer bn2). Per
+seed: 50 self-play positions (move change), the 20-position STS eval set
+(accuracy), α ∈ {−0.5, −0.2, 0, 0.2, 0.5, 1}, 100 sims, 5 random directions at
+matched norm. 15 runs, ~34 min on 4 CPUs in the cloud. Results:
+`runs/amplification_additive_2026-12-26/`; table via
+`python scripts/summarize_amplification_controls.py --aggregate runs/amplification_additive_2026-12-26`
+(per concept/α: concept mean over seeds vs. all 15 random runs, and the share
+of random runs the concept beats).
+
+- **No concept makes play better.** Unamplified accuracy is 0.85–0.92
+  (17–18 of 20). Every concept at every α ≠ 0 is lower; the best is 0.70
+  (pos_0001 at −0.2, pos_2812 at +0.2).
+- **Move change is not concept-specific.** Concept and random change about
+  the same share of moves at every α (e.g. α = 0.5: concepts 0.47–0.59,
+  random means 0.52–0.59 ± 0.05–0.08). The concept mean sits inside the
+  random spread in nearly every cell.
+- **But direction now matters for accuracy, in both directions.** pos_2165 at
+  α = 0.5 gets 1 of 20 right (0.05) in every seed, while its 15 random
+  directions get 0.20–0.70: this direction is specifically destructive.
+  pos_2812 at α = 1 keeps 0.35 vs. random 0.05–0.30 (beats all 15), and at
+  α = 0.2 keeps 0.70 vs. 0.40–0.70. So some concept directions hurt *less*
+  than random and one hurts far more. Under the convex formula at β = 0.01,
+  none of this was visible.
+- Caveats. The 20 eval positions are the same in every seed and the
+  concept's accuracy came out identical across seeds, so seeds replicate the
+  random directions and the move-change positions, not the concept's
+  accuracy; that is one 20-position measurement (one position = 0.05). 30
+  concept/α cells × 2 metrics, so a few "beats 100%" cells are expected by
+  chance; pos_2165 at 0.5 is far outside the random range, the rest are near
+  its edge. α = 0 still changes 2–3% of moves (MCTS run-to-run noise).
+
+Reading: amplifying these vectors is a perturbation that degrades play, not
+a "teach the concept" knob. Whether a concept direction hurts more or less
+than random could still be informative (pos_2165 might point at something
+the net relies on), but the obvious next control is the net's own
+high-variance directions (top principal components of bn2 activations at
+the same norm): if those do what pos_2165 does, the effect is variance, not
+concept. A larger eval set (only 20 positions exist in
+`data/STS_concept_eval.jsonl`) would tighten every accuracy number.
+
 ### Blokus Duo v1 vs random (`models/alphazero-blokus-v1/eval.json`)
 
 10 games per iteration against `RandomPlayer`:
@@ -177,6 +221,14 @@ Milestones, smallest first. Each ends in something checkable.
    and a β that makes the direction matter (β = 1, or an additive
    `z + α·‖z‖·v̂` that doesn't also rescale z). About 4 CPU-hours at the
    current sizes: a local run.
+   *Status 2026-12-26:* additive intervention is the default
+   (`intervention: additive|convex`, `--intervention`); the full run is done
+   (5 distinct concepts × 5 random × 3 seeds, "Additive intervention" above).
+   No concept improves play; move change is not concept-specific; accuracy
+   shows direction-specific effects (pos_2165 far worse than random,
+   pos_2812 less bad). There are 12 distinct BasicVector vectors, not 3; the
+   "3" was the subset used on 2026-12-21. Next: a top-PC control at matched
+   norm, and a larger eval set, before calling milestone 1.
 2. **Blokus Duo network that beats random**, then a Pentobi ladder.
    Replace the placeholder linear `BlokusNet` with a small ResNet like
    `BlokusClassicNet`, check the policy target/encoding, raise simulations,
